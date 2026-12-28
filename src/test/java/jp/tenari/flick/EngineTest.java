@@ -1,0 +1,41 @@
+package jp.tenari.flick;
+
+import java.nio.ByteBuffer;
+import java.nio.file.*;
+import java.util.*;
+import org.junit.*;
+import static org.junit.Assert.*;
+
+public class EngineTest {
+    static Engine e;
+    @BeforeClass public static void load() throws Exception {
+        e=new Engine(ByteBuffer.wrap(Files.readAllBytes(Paths.get("build/dictionary/words.dict"))));
+    }
+    @Before public void reset() { e.clear(); }
+
+    @Test public void flick() {
+        int[][] pts={{4,3},{-20,1},{0,-20},{20,-2},{1,20}};
+        for(int i=0;i<5;i++) assertEquals(i,Engine.direction(pts[i][0],pts[i][1],16));
+        for(String[] layout:Engine.KEYS) assertEquals(12,layout.length);
+    }
+    @Test public void edit() {
+        e.insert('は'); e.modify(); e.modify(); e.insert('つ'); e.modify();
+        assertEquals("ぱっ",e.reading.toString());
+        e.cursor=1; e.delete(); e.insert('か'); e.modify();
+        assertEquals("がっ",e.reading.toString());
+    }
+    @Test public void dictionary() {
+        assertTrue(e.lookup("にほん").contains("日本"));
+        assertTrue(e.lookup("きょう").contains("今日"));
+        assertTrue(e.lookup("#emoji").size()>100);
+        assertTrue(e.lookup("#faces").size()>100);
+        assertTrue(e.lookup("unknown").isEmpty());
+    }
+    @Test public void memory() {
+        assertEquals("今日",e.candidates("きょう",Collections.emptyMap()).get(0));
+        List<String> items=e.candidates("きょう",Collections.singletonMap("きょう","きょう"));
+        assertEquals("きょう",items.get(0));
+        assertTrue(items.contains("キョウ"));
+        assertEquals(1,Collections.frequency(items,"きょう"));
+    }
+}

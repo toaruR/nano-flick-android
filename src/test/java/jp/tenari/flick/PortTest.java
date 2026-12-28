@@ -1,0 +1,35 @@
+package jp.tenari.flick;
+
+import java.util.*;
+import org.junit.Test;
+import static org.junit.Assert.*;
+
+public class PortTest {
+    @Test public void controlsAndSharedEdges() {
+        Mesh mesh=new Mesh();
+        for (int i=0;i<=10;i++) {
+            float x=i/10f;
+            assertEquals(x,mesh.at(x,.25f,0),.00001f);
+            assertEquals(.25f,mesh.at(x,.25f,1),.00001f);
+        }
+        mesh.move(4,.66f,.43f);
+        assertEquals(.66f,mesh.at(.5f,.5f,0),.00001f);
+        assertEquals(.62f,mesh.at(.5f,.25f,0),.00001f);
+        mesh.move(4,1,1);
+        assertTrue(mesh.valid());
+        assertEquals(.66f,mesh.at(.5f,.5f,0),.00001f);
+        mesh.reset();
+        assertEquals(.5f,mesh.at(.5f,.5f,0),.00001f);
+    }
+
+    @Test public void learnedThenModelThenRemainingDictionary() {
+        List<String> dict=Arrays.asList("橋","はし","箸");
+        String[] ai={"箸","端","橋"};
+        assertEquals(Arrays.asList("箸","端","橋","はし"),
+                Engine.merge("はし",Collections.emptyMap(),ai,dict));
+        assertEquals(Arrays.asList("橋","箸","端","はし"),
+                Engine.merge("はし",Collections.singletonMap("はし","橋"),ai,dict));
+        assertEquals("い",Engine.merge("い",Collections.emptyMap(),new String[]{"伊"},
+                Collections.singletonList("い")).get(0));
+    }
+}

@@ -1,0 +1,4 @@
+<input-method xmlns:android="http://schemas.android.com/apk/res/android"
+    android:settingsActivity="jp.tenari.flick.Setup" android:supportsSwitchingToNextInputMethod="true">
+    <subtype android:imeSubtypeLocale="ja_JP" android:imeSubtypeMode="keyboard"/>
+</input-method>
