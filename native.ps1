@@ -30,6 +30,12 @@ try {
     if (!(Test-Path "$ndk/build/cmake/android.toolchain.cmake")) { tar -xf ndk.zip }
     tar -xf engine.tgz --strip-components=1
     tar -xf gg.tgz -C third_party/ggml --strip-components=1
+    $engineSources='crates/mitsume-ggml/src'
+    Copy-Item "$PSScriptRoot/../src-ios/Engine/clauses.rs" "$engineSources/clauses.rs"
+    $lib="$engineSources/lib.rs"
+    $ffi="$engineSources/ffi.rs"
+    (Get-Content $lib -Raw).Replace('pub mod ffi;', "pub mod clauses;`npub mod ffi;") | Set-Content $lib -NoNewline
+    (Get-Content $ffi -Raw).Replace('fn fill_candidate_list(', 'pub(crate) fn fill_candidate_list(') | Set-Content $ffi -NoNewline
     if (!(Test-Path tools/bin/ninja.exe)) { python -m pip install --target tools cmake==3.31.6 ninja==1.13.2 }
     $env:Path="$root/tools/cmake/data/bin;$root/tools/bin;$env:Path"
     rustup target add aarch64-linux-android x86_64-linux-android

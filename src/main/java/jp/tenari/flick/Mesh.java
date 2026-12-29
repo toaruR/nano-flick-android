@@ -60,4 +60,40 @@ final class Mesh {
         p[i+1]=Math.max(0,Math.min(1,y));
         if (!valid()) { p[i]=oldX; p[i+1]=oldY; }
     }
+
+    /** 縁まで移動し、すでに縁に付いている向きでは、反対側を寄せる。 */
+    float[] moveAll(float[] original,float x,float y,float left,float top,float right,float bottom) {
+        float roomX=Math.max(0,x>0 ? 1-right : left), roomY=Math.max(0,y>0 ? 1-bottom : top);
+        float moveX=Math.copySign(Math.min(roomX,Math.abs(x)),x);
+        float moveY=Math.copySign(Math.min(roomY,Math.abs(y)),y);
+        float squeezeX=roomX<.02f ? Math.min(.75f,Math.abs(x)) : 0;
+        float squeezeY=roomY<.02f ? Math.min(.75f,Math.abs(y)) : 0;
+        float anchorX=x>0 ? 1 : 0, anchorY=y>0 ? 1 : 0;
+        float amount=1;
+        applyMove(original,moveX,moveY,anchorX,anchorY,squeezeX,squeezeY);
+        if (!valid()) {
+            float low=0,high=1;
+            for (int i=0;i<12;i++) {
+                float mid=(low+high)*.5f;
+                applyMove(original,moveX,moveY,anchorX,anchorY,squeezeX*mid,squeezeY*mid);
+                if (valid()) low=mid;
+                else high=mid;
+            }
+            amount=low;
+            applyMove(original,moveX,moveY,anchorX,anchorY,squeezeX*amount,squeezeY*amount);
+        }
+        if (!valid()) {
+            System.arraycopy(original,0,p,0,p.length);
+            return new float[]{1,1};
+        }
+        return new float[]{1-squeezeX*amount,1-squeezeY*amount};
+    }
+
+    private void applyMove(float[] original,float moveX,float moveY,float anchorX,float anchorY,
+            float squeezeX,float squeezeY) {
+        for (int i=0;i<p.length;i+=2) {
+            p[i]=(original[i]+moveX)*(1-squeezeX)+anchorX*squeezeX;
+            p[i+1]=(original[i+1]+moveY)*(1-squeezeY)+anchorY*squeezeY;
+        }
+    }
 }

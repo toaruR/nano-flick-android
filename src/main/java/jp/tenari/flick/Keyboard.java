@@ -5,7 +5,10 @@ import android.content.res.AssetFileDescriptor;
 import android.graphics.drawable.GradientDrawable;
 import android.inputmethodservice.InputMethodService;
 import android.os.SystemClock;
+import android.text.SpannableString;
+import android.text.Spanned;
 import android.text.InputType;
+import android.text.style.BackgroundColorSpan;
 import android.view.*;
 import android.view.inputmethod.*;
 import android.widget.*;
@@ -17,29 +20,54 @@ public class Keyboard extends InputMethodService {
     private Engine engine;
     private Board grid;
     private Nano nano;
-    private String context="", status="AI準備中";
-    private SharedPreferences prefs, memory;
-    private LinearLayout board, strip;
+    private String context="";
+    private SharedPreferences prefs;
+    private Learning learning;
+    private LinearLayout board, toolbar, strip, actions, panel;
+    private SymbolPicker symbolPicker;
+    private LinearLayout heightControl;
+    private SeekBar heightSlider;
+    private TextView heightValue,undoButton;
+    private boolean changingHeight,heightTracking;
+    private ScrollView candidateScroll;
+    private LinearLayout candidateGrid;
     private HorizontalScrollView scroll;
     private EraseBar eraseBar;
     /** ⌫ を滑らせて選んでいる、消す文字。選んでいなければ null。 */
     private String erasing;
     private final Map<Integer,TextView> keys = new HashMap<>();
     private List<String> choices = Collections.emptyList();
-    private int mode, selected, shift, boundary;
+    private List<String> rawChoices = Collections.emptyList();
+    private static final int PAGE_SIZE=100;
+    private int mode, selected, shift, page;
+    private boolean expanded, allLoaded, clauseBusy, nativeClauses;
+    private boolean choiceMade;
+    private boolean symbolsOpen;
+    private final List<Integer> clauseLengths=new ArrayList<>();
+    private final List<String> clauseTexts=new ArrayList<>();
+    private final Map<Integer,String> chosenClauses=new HashMap<>();
+    private final ArrayDeque<ClauseAction> clauseActions=new ArrayDeque<>();
+    private int clauseIndex=-1;
     private long lastShift;
     private boolean privateField, password, editing;
     private String word = "";
     private static final int INK = 0xff152a40, BLUE = 0xff145997;
 
+    private static final class ClauseAction {
+        final int delta;
+        final boolean focus;
+
+        ClauseAction(int delta,boolean focus) {
+            this.delta=delta;
+            this.focus=focus;
+        }
+    }
+
     @Override public void onCreate() {
         super.onCreate();
-        nano=new Nano(getApplicationContext(),ok -> {
-            status=ok ? "AI" : "辞書のみ";
-            if (!active() && board!=null && !grid.shaping) refresh();
-        });
+        nano=new Nano(getApplicationContext());
         prefs = getSharedPreferences("settings",0);
-        memory = getSharedPreferences("learned",0);
+        learning = Learning.get(this);
         try (AssetFileDescriptor fd = getAssets().openFd("words.dict");
              FileInputStream input = fd.createInputStream()) {
             engine = new Engine(input.getChannel().map(FileChannel.MapMode.READ_ONLY,
@@ -52,12 +80,16 @@ public class Keyboard extends InputMethodService {
     private boolean active() { return engine.reading.length() > 0; }
     private void reset() {
         stopErase();
-        nano.cancel();
+        leaveClauses();
         context="";
         engine.clear();
         editing = false;
-        boundary = selected = 0;
+        selected = page = 0;
+        expanded = allLoaded = false;
+        choiceMade=false;
+        symbolsOpen=false;
         choices = Collections.emptyList();
+        rawChoices = Collections.emptyList();
         word = "";
     }
 
@@ -65,6 +97,7 @@ public class Keyboard extends InputMethodService {
         super.onStartInput(info,restarting);
         if (restarting && active() && ic()!=null) ic().finishComposingText();
         reset();
+        if (!restarting) learning.breakChain();
         shift = 0;
         int type = info.inputType & InputType.TYPE_MASK_CLASS;
         int variant = info.inputType & InputType.TYPE_MASK_VARIATION;
@@ -78,6 +111,7 @@ public class Keyboard extends InputMethodService {
     @Override public void onFinishInput() {
         if (ic()!=null && active()) ic().finishComposingText();
         reset();
+        learning.breakChain();
         super.onFinishInput();
     }
 
@@ -85,8 +119,13 @@ public class Keyboard extends InputMethodService {
         super.onUpdateSelection(os,oe,ns,ne,start,end);
         if (active() && (ns != end || ne != end)) {
             reset();
+            learning.breakChain();
             if (ic()!=null) ic().finishComposingText();
             refresh();
+        } else if (!active() && !privateField && (os!=ns || oe!=ne)) {
+            if (ns!=ne) learning.breakChain();
+            else learning.checkCursor(beforeCursor());
+            if (!symbolsOpen) refresh();
         }
     }
 
@@ -103,14 +142,64 @@ public class Keyboard extends InputMethodService {
             });
             board.setPadding(0,0,0,dp(24));
         }
+        toolbar = new LinearLayout(this);
+        toolbar.setGravity(Gravity.CENTER_VERTICAL);
+        board.addView(toolbar,-1,dp(46));
         scroll = new HorizontalScrollView(this);
+        scroll.setHorizontalScrollBarEnabled(false);
         strip = new LinearLayout(this);
+        strip.setGravity(Gravity.CENTER_VERTICAL);
         scroll.addView(strip);
-        board.addView(scroll,-1,dp(46));
+        toolbar.addView(scroll,new LinearLayout.LayoutParams(0,-1,1));
+        actions=new LinearLayout(this);
+        actions.setGravity(Gravity.CENTER_VERTICAL);
+        toolbar.addView(actions,-2,-1);
+        heightControl=new LinearLayout(this);
+        heightControl.setGravity(Gravity.CENTER_VERTICAL);
+        heightValue=new TextView(this);
+        heightValue.setPadding(dp(8),0,0,0);
+        heightControl.addView(heightValue,dp(92),-2);
+        heightSlider=new SeekBar(this);
+        heightSlider.setMax(85);
+        heightSlider.setContentDescription("キーボードの高さ");
+        heightSlider.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar bar,int value,boolean user) {
+                if (user) {
+                    if (!heightTracking) grid.beginChange();
+                    grid.heightPercent=value+70;
+                    updateHeight();
+                    if (!heightTracking) grid.endChange(false);
+                }
+            }
+            @Override public void onStartTrackingTouch(SeekBar bar) {
+                heightTracking=true;
+                grid.beginChange();
+            }
+            @Override public void onStopTrackingTouch(SeekBar bar) {
+                heightTracking=false;
+                grid.endChange(false);
+            }
+        });
+        heightControl.addView(heightSlider,new LinearLayout.LayoutParams(0,-1,1));
+        board.addView(heightControl,-1,dp(42));
         eraseBar=new EraseBar(this);
         board.addView(eraseBar,-1,dp(46));
         grid=new Board(this);
         board.addView(grid,-1,dp(240));
+        panel=new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        board.addView(panel,-1,dp(240));
+        symbolPicker=new SymbolPicker(this,this::insertSymbol,this::deleteFromSymbols,() -> {
+            mode=shift=0;
+            refresh();
+        });
+        board.addView(symbolPicker,-1,dp(240));
+        candidateScroll=new ScrollView(this);
+        candidateGrid=new LinearLayout(this);
+        candidateGrid.setOrientation(LinearLayout.VERTICAL);
+        candidateGrid.setPadding(dp(2),dp(2),dp(2),0);
+        candidateScroll.addView(candidateGrid);
+        panel.addView(candidateScroll,new LinearLayout.LayoutParams(-1,0,1));
         keys.clear();
         for (int r=0;r<4;r++) {
             addKey(12+r);
@@ -124,11 +213,109 @@ public class Keyboard extends InputMethodService {
 
     @Override public void onStartInputView(EditorInfo info, boolean restarting) {
         super.onStartInputView(info,restarting);
-        int height = Math.min(dp(prefs.getInt("height",60)), getResources().getDisplayMetrics().heightPixels / 6);
         grid.reload();
-        grid.getLayoutParams().height=4*height;
-        board.requestLayout();
+        changingHeight=false;
+        heightTracking=false;
+        updateHeight();
+        android.graphics.Bitmap image=BoardPicture.load(this);
+        board.setBackground(image==null ? new android.graphics.drawable.ColorDrawable(0xffd9e2ed) : new BoardPicture(image));
+        grid.pictureOpacity=image==null ? 0 : prefs.getInt(BoardPicture.OPACITY,BoardPicture.DEFAULT_OPACITY);
+        grid.invalidate();
         refresh();
+    }
+
+    @Override public void onFinishInputView(boolean finishingInput) {
+        super.onFinishInputView(finishingInput);
+        if (board!=null) {
+            closeSymbols();
+            board.setBackgroundColor(0xffd9e2ed);
+            grid.pictureOpacity=0;
+        }
+    }
+
+    private void updateHeight() {
+        int row=dp(prefs.getInt("height",60));
+        int height=Math.min(4*row*grid.heightPercent/100,getResources().getDisplayMetrics().heightPixels*2/3);
+        grid.getLayoutParams().height=height;
+        panel.getLayoutParams().height=height;
+        symbolPicker.getLayoutParams().height=height;
+        heightValue.setText("高さ "+grid.heightPercent+"%");
+        board.requestLayout();
+    }
+
+    private void dragHeight(TextView button) {
+        button.setOnTouchListener(new View.OnTouchListener() {
+            private float startY;
+            private int startHeight;
+            private boolean dragging;
+
+            @Override public boolean onTouch(View view,MotionEvent event) {
+                switch (event.getActionMasked()) {
+                    case MotionEvent.ACTION_DOWN:
+                        startY=event.getRawY();
+                        startHeight=grid.heightPercent;
+                        dragging=false;
+                        grid.beginChange();
+                        return true;
+                    case MotionEvent.ACTION_MOVE:
+                        float delta=startY-event.getRawY();
+                        if (dragging || Math.abs(delta)>dp(8)) {
+                            dragging=true;
+                            int base=4*dp(prefs.getInt("height",60));
+                            grid.heightPercent=Math.max(70,Math.min(155,startHeight+Math.round(100*delta/base)));
+                            heightSlider.setProgress(grid.heightPercent-70);
+                            updateHeight();
+                        }
+                        return true;
+                    case MotionEvent.ACTION_UP:
+                        grid.endChange(false);
+                        if (!dragging) view.performClick();
+                        return true;
+                    case MotionEvent.ACTION_CANCEL:
+                        grid.endChange(true);
+                        heightSlider.setProgress(grid.heightPercent-70);
+                        updateHeight();
+                        return true;
+                    default: return false;
+                }
+            }
+        });
+    }
+
+    private void dragBoard(TextView button) {
+        button.setOnTouchListener(new View.OnTouchListener() {
+            private float startX,startY;
+            private boolean moving;
+
+            @Override public boolean onTouch(View view,MotionEvent event) {
+                switch (event.getActionMasked()) {
+                    case MotionEvent.ACTION_DOWN:
+                        view.getParent().requestDisallowInterceptTouchEvent(true);
+                        startX=event.getRawX();
+                        startY=event.getRawY();
+                        moving=false;
+                        grid.beginMove();
+                        return true;
+                    case MotionEvent.ACTION_MOVE:
+                        float x=event.getRawX()-startX, y=event.getRawY()-startY;
+                        moving=moving || Math.hypot(x,y)>dp(6);
+                        if (moving) grid.moveFromStart(x,y);
+                        return true;
+                    case MotionEvent.ACTION_UP:
+                    case MotionEvent.ACTION_CANCEL:
+                        grid.endChange(event.getActionMasked()==MotionEvent.ACTION_CANCEL);
+                        view.getParent().requestDisallowInterceptTouchEvent(false);
+                        return true;
+                    default: return false;
+                }
+            }
+        });
+    }
+
+    private void updateUndo() {
+        if (undoButton==null) return;
+        undoButton.setEnabled(grid.canUndo());
+        undoButton.setAlpha(grid.canUndo() ? 1 : .4f);
     }
 
     private TextView tile(int color, int size) {
@@ -149,11 +336,16 @@ public class Keyboard extends InputMethodService {
         int color=id==20 ? BLUE : id<12 ? -1 : 0xffc2d2e4;
         TextView key=tile(color,16);
         keys.put(id,key);
+        if (id==12) key.setContentDescription("数字・英字・かなを切り替える");
+        if (id==13) key.setContentDescription("絵文字");
+        if (id==14) key.setContentDescription("顔文字");
+        if (id==15) key.setContentDescription("入力方式を切り替える");
         grid.add(key,color);
         key.setOnClickListener(v -> press(id,0));
         key.setOnTouchListener(new View.OnTouchListener() {
             float x,y;
             boolean repeated,sliding;
+            int clauseSteps;
             final Runnable repeat = new Runnable() {
                 public void run() {
                     if (!key.isPressed() || !key.isAttachedToWindow()) return;
@@ -167,6 +359,7 @@ public class Keyboard extends InputMethodService {
                 switch (event.getActionMasked()) {
                     case MotionEvent.ACTION_DOWN:
                         x=event.getX(); y=event.getY(); repeated=sliding=false;
+                        clauseSteps=0;
                         key.setPressed(true);
                         key.setAlpha(.6f);
                         if (prefs.getBoolean("sound",false)) getSystemService(android.media.AudioManager.class)
@@ -182,13 +375,20 @@ public class Keyboard extends InputMethodService {
                                 sliding=true;
                                 key.removeCallbacks(repeat);
                                 erasing="";
-                                scroll.setVisibility(View.GONE);
+                                toolbar.setVisibility(View.GONE);
                                 eraseBar.setVisibility(View.VISIBLE);
                             }
                             // 欄が変わって取り消されたら、指を離すまで何もしない
                             if (sliding && erasing!=null) {
                                 chooseErase(count);
                                 grid.showErase(key,x,event.getX());
+                            }
+                        } else if (id==17 && (dir==1 || dir==3 || clauseSteps!=0)) {
+                            int steps=(int)((event.getX()-x)/dp(24));
+                            if (steps!=clauseSteps) {
+                                move(steps-clauseSteps,true);
+                                clauseSteps=steps;
+                                sliding=true;
                             }
                         } else if (id<12 && !Engine.KEYS[mode][id].isEmpty()) {
                             String set = Engine.KEYS[mode][id];
@@ -202,11 +402,11 @@ public class Keyboard extends InputMethodService {
                         key.removeCallbacks(repeat);
                         key.setPressed(false);
                         key.setAlpha(1);
-                        if (sliding) {
+                        if (sliding && id==16) {
                             String text=erasing;
                             stopErase();
                             if (text!=null && event.getActionMasked()==MotionEvent.ACTION_UP) erase(text);
-                        } else if (!repeated && event.getActionMasked()==MotionEvent.ACTION_UP) {
+                        } else if (!sliding && !repeated && event.getActionMasked()==MotionEvent.ACTION_UP) {
                             if (dir==0) key.performClick();
                             else press(id,dir);
                         }
@@ -239,7 +439,7 @@ public class Keyboard extends InputMethodService {
         if (erasing==null) return;
         erasing=null;
         eraseBar.setVisibility(View.GONE);
-        scroll.setVisibility(View.VISIBLE);
+        toolbar.setVisibility(View.VISIBLE);
         grid.showErase(null,0,0);
     }
 
@@ -249,7 +449,11 @@ public class Keyboard extends InputMethodService {
         if (active()) {
             for (int i=0;i<text.length();i++) engine.delete();
             compose();
-        } else ic().deleteSurroundingText(text.length(),0);
+        } else {
+            undoLearning(text.length());
+            ic().deleteSurroundingText(text.length(),0);
+            refresh();
+        }
     }
 
     private String label(int id) {
@@ -259,42 +463,238 @@ public class Keyboard extends InputMethodService {
             if (mode==1) return shift==0 ? set : set.toUpperCase(Locale.ROOT);
             return id==11 || id==9 ? set.substring(0,4) : set.substring(0,1);
         }
-        String[] side = {mode==2?"あいう":"☆123",mode==1?"あいう":"ABC","☺",
-            active()?"読み":"^_^","⌫",active()?"変換":"空白","←","→",active()?"確定":"改行"};
+        String[] side = {mode==0 ? "123／ABC" : mode==2 ? "ABC／あ" : "あ／123",
+            "☺","^_^","🌍","⌫",active()?"変換":"空白","←","→",active()?"確定":"改行"};
         return side[id-12];
     }
 
     private void chip(String text,boolean primary,Runnable action) {
-        TextView t=tile(primary ? BLUE : 0xffeef4fb,17);
-        t.setText(text);
-        t.setPadding(dp(12),0,dp(12),0);
-        t.setOnClickListener(v -> { if (ic()!=null) action.run(); });
-        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-2,dp(40));
-        lp.setMargins(dp(2),dp(3),dp(2),dp(3));
-        strip.addView(t,lp);
+        addChip(strip,text,primary ? BLUE : 0xffeef4fb,17,-2,action);
+    }
+
+    private TextView addChip(LinearLayout row,String text,int color,int size,int width,Runnable action) {
+        TextView button=tile(color,size);
+        button.setText(text);
+        if (width==-2) button.setPadding(dp(12),0,dp(12),0);
+        button.setOnClickListener(v -> { if (ic()!=null) action.run(); });
+        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(width,dp(34));
+        lp.setMargins(dp(2),0,dp(2),0);
+        row.addView(button,lp);
+        return button;
+    }
+
+    private void closeKeyboard() {
+        finishAll();
+        requestHideSelf(0);
+    }
+
+    private void idleBar() {
+        List<Learning.Word> next=privateField || !continuationEnabled() ? Collections.emptyList() : learning.continuations();
+        if (!next.isEmpty()) {
+            for (Learning.Word prediction:next) {
+                TextView item=candidate(prediction.text,false,false);
+                item.setOnClickListener(v -> acceptPrediction(prediction));
+                strip.addView(item,-2,dp(34));
+            }
+            idleActions();
+            return;
+        }
+        LinearLayout slots=new LinearLayout(this);
+        GradientDrawable pill=new GradientDrawable();
+        pill.setColor(0xffd0d5df);
+        pill.setCornerRadius(dp(18));
+        slots.setBackground(pill);
+        strip.addView(slots,-2,dp(34));
+        for (int i=0;i<Board.SLOT_COUNT;i++) {
+            int slot=i;
+            boolean current=grid.slot()==slot;
+            TextView button=addChip(slots,String.valueOf(slot+1),current ? -1 : 0xffd0d5df,14,dp(30),
+                    () -> { grid.selectSlot(slot); updateHeight(); refresh(); });
+            button.setContentDescription("盤面 "+(slot+1));
+            button.setSelected(current);
+        }
+        idleActions();
+    }
+
+    private void idleActions() {
+        toolbarIcon("キーボードを閉じる",false,this::closeKeyboard);
+        toolbarIcon("盤面を調整",true,() -> { grid.startAdjusting(this::updateUndo); refresh(); });
+    }
+
+    private void toolbarIcon(String description,boolean adjust,Runnable action) {
+        View icon=new View(this) {
+            private final android.graphics.Paint paint=new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+
+            @Override protected void onDraw(android.graphics.Canvas canvas) {
+                canvas.save();
+                canvas.translate(getWidth()/2f,getHeight()/2f);
+                float unit=getResources().getDisplayMetrics().density;
+                canvas.scale(unit,unit);
+                paint.setColor(BLUE);
+                paint.setStrokeWidth(1.5f);
+                paint.setStyle(android.graphics.Paint.Style.STROKE);
+                if (adjust) {
+                    for (int i=-1;i<=1;i++) {
+                        int x=i==0 ? -4 : 4, y=i*6;
+                        canvas.drawLine(-10,y,x-2,y,paint);
+                        canvas.drawLine(x+2,y,10,y,paint);
+                        canvas.drawCircle(x,y,2,paint);
+                    }
+                } else {
+                    canvas.drawRoundRect(-11,-10,11,3,2,2,paint);
+                    paint.setStrokeWidth(1.7f);
+                    for (int y=-7;y<=-1;y+=3) {
+                        for (int x=-8;x<=8;x+=4) canvas.drawPoint(x,y,paint);
+                    }
+                    canvas.drawLine(-5,6,0,9,paint);
+                    canvas.drawLine(0,9,5,6,paint);
+                }
+                canvas.restore();
+            }
+        };
+        icon.setContentDescription(description);
+        icon.setOnClickListener(v -> action.run());
+        icon.setFocusable(true);
+        actions.addView(icon,dp(42),-1);
+    }
+
+    private TextView candidate(String text,boolean current,boolean inGrid) {
+        TextView button=tile(-1,16);
+        button.setText(text);
+        button.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        button.setMaxWidth(inGrid ? Integer.MAX_VALUE : Math.max(dp(36),board.getWidth()-dp(64)));
+        button.setPadding(dp(10),0,dp(10),0);
+        button.setTextColor(INK);
+        if (inGrid) button.setAutoSizeTextTypeUniformWithConfiguration(12,16,1,android.util.TypedValue.COMPLEX_UNIT_SP);
+        button.setTypeface(android.graphics.Typeface.DEFAULT,current ? android.graphics.Typeface.BOLD : android.graphics.Typeface.NORMAL);
+        GradientDrawable background=(GradientDrawable)button.getBackground();
+        background.setColor(current ? -1 : inGrid ? 0xffeef4fb : 0x00000000);
+        button.setSelected(current);
+        return button;
+    }
+
+    private void turnPage(int next) {
+        page=next;
+        refresh();
+    }
+
+    private void toggleCandidates() {
+        expanded=!expanded;
+        if (expanded && !allLoaded && !clauseBusy && clauseIndex<0 && !privateField && word.length()<=80) {
+            allLoaded=true;
+            nano.allOptions(context,word,choices.get(selected),results -> {
+                String current=choices.get(selected);
+                List<String> combined=new ArrayList<>(rawChoices);
+                for (String text:results) if (!text.isEmpty() && !combined.contains(text)) combined.add(text);
+                rawChoices=combined;
+                choices=learning.apply(word,combined);
+                selected=Math.max(0,choices.indexOf(current));
+                refresh();
+            });
+        }
+        refresh();
+    }
+
+    private void showCandidates() {
+        int first=page*PAGE_SIZE, end=Math.min(first+PAGE_SIZE,choices.size());
+        List<Learning.Word> predictions=privateField || clauseIndex>=0 || first>0 ? Collections.emptyList() :
+                learning.predictions(word,choices.get(0));
+        addChip(actions,"読み",0xffeef4fb,14,dp(42),() -> { editing=true; compose(); })
+                .setContentDescription("読みを編集");
+        if (choices.size()>3 || expanded) {
+            addChip(actions,expanded ? "⌃" : "⌄",0xffd9e2ed,20,dp(36),this::toggleCandidates)
+                    .setContentDescription(expanded ? "候補一覧を閉じる" : "すべての候補を表示");
+        }
+        if (first>0) chip("‹ 前",false,() -> turnPage(page-1));
+        for (int i=first;i<end;i++) {
+            int index=i;
+            TextView item=candidate(choices.get(i),i==selected,false);
+            item.setOnClickListener(v -> choose(index));
+            strip.addView(item,-2,dp(34));
+            if (i==selected && i>first) scroll.post(() -> {
+                if (item.getParent()==strip && (item.getLeft()<scroll.getScrollX() ||
+                        item.getRight()>scroll.getScrollX()+scroll.getWidth()))
+                    scroll.smoothScrollTo(Math.max(0,item.getLeft()-scroll.getWidth()/3),0);
+            });
+            if (i==0) for (Learning.Word prediction:predictions) {
+                if (choices.contains(prediction.text)) continue;
+                TextView completion=candidate(prediction.text,false,false);
+                completion.setOnClickListener(v -> acceptPrediction(prediction));
+                strip.addView(completion,-2,dp(34));
+            }
+        }
+        if (end<choices.size()) chip("続き ›",false,() -> turnPage(page+1));
+        if (!expanded) return;
+        int columns=Math.max(1,board.getWidth()/dp(84));
+        candidateGrid.removeAllViews();
+        candidateScroll.scrollTo(0,0);
+        for (int start=first;start<end;start+=columns) {
+            LinearLayout row=new LinearLayout(this);
+            row.setWeightSum(columns);
+            candidateGrid.addView(row,-1,dp(42));
+            for (int i=start;i<Math.min(start+columns,end);i++) {
+                int index=i;
+                TextView item=candidate(choices.get(i),i==selected,true);
+                item.setOnClickListener(v -> choose(index));
+                LinearLayout.LayoutParams layout=new LinearLayout.LayoutParams(0,dp(38),1);
+                layout.setMargins(dp(2),0,dp(2),0);
+                row.addView(item,layout);
+            }
+        }
+        if (panel.getChildCount()>1) panel.removeViewAt(1);
+        LinearLayout footer=new LinearLayout(this);
+        footer.setGravity(Gravity.CENTER);
+        panel.addView(footer,-1,dp(38));
+        if (first>0) addChip(footer,"‹ 前",0xffeef4fb,14,-2,() -> turnPage(page-1));
+        addChip(footer,"キーボードに戻る",0xffeef4fb,14,-2,this::toggleCandidates);
+        if (end<choices.size()) addChip(footer,"続き ›",0xffeef4fb,14,-2,() -> turnPage(page+1));
     }
 
     private void refresh() {
         if (board==null) return;
+        closeSymbols();
         keys.forEach((id,key) -> key.setText(label(id)));
+        undoButton=null;
         strip.removeAllViews();
+        actions.removeAllViews();
         scroll.scrollTo(0,0);
+        grid.setVisibility(expanded ? View.GONE : View.VISIBLE);
+        panel.setVisibility(expanded ? View.VISIBLE : View.GONE);
+        heightControl.setVisibility(grid.shaping && changingHeight ? View.VISIBLE : View.GONE);
         if (!active()) {
             if (grid.shaping) {
-                chip("保存",true,() -> { grid.save(); refresh(); });
-                chip("取消",false,() -> { grid.reload(); refresh(); });
+                chip("保存",true,() -> { grid.save(); changingHeight=false; updateHeight(); refresh(); });
+                chip("取消",false,() -> { grid.reload(); changingHeight=false; updateHeight(); refresh(); });
+                TextView heightButton=addChip(strip,"↕高さ",changingHeight ? BLUE : 0xffeef4fb,17,-2,() -> {
+                    changingHeight=!changingHeight;
+                    heightSlider.setProgress(grid.heightPercent-70);
+                    refresh();
+                });
+                heightButton.setContentDescription("高さを調整");
+                dragHeight(heightButton);
+                TextView moveButton=addChip(strip,"✥移動",0xffeef4fb,17,-2,() -> {});
+                moveButton.setContentDescription("ドラッグして盤面全体を移動");
+                dragBoard(moveButton);
+                undoButton=addChip(strip,"戻す",0xffeef4fb,17,-2,() -> {
+                    grid.undo();
+                    heightSlider.setProgress(grid.heightPercent-70);
+                    updateHeight();
+                });
+                undoButton.setContentDescription("直前の調整を戻す");
+                updateUndo();
                 chip(grid.individual?"盤面へ":"キー別",false,() -> { grid.toggleMode(); refresh(); });
                 if (grid.individual) {
                     chip("−",false,() -> grid.resize(-.1f));
                     chip("＋",false,() -> grid.resize(.1f));
                 }
-                chip("初期形状",false,grid::resetShape);
+                chip("初期形状",false,() -> {
+                    grid.resetShape();
+                    heightSlider.setProgress(grid.heightPercent-70);
+                    updateHeight();
+                });
                 return;
             }
-            chip("変形",false,() -> { grid.shaping=true; grid.invalidate(); refresh(); });
-            chip("🌐",false,() -> getSystemService(InputMethodManager.class).showInputMethodPicker());
-            chip("⚙  "+(privateField ? "辞書" : status),false,() -> startActivity(new Intent(this,Setup.class)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)));
+            idleBar();
         } else if (editing) {
             for (int i=0;i<=engine.reading.length();i++) {
                 int pos=i;
@@ -302,35 +702,40 @@ public class Keyboard extends InputMethodService {
                     i==engine.cursor,() -> {engine.cursor=pos; refresh();});
             }
         } else {
-            int first=selected;
-            for (int j=0;j<Math.min(choices.size(),100);j++) {
-                int index=(first+j)%choices.size();
-                chip(choices.get(index),j==0,() -> { selected=index; commit(true); });
-            }
-            if (!privateField) {
-                int count=0;
-                for (String key:memory.getAll().keySet()) {
-                    if (key.length()>word.length() && key.startsWith(word)) {
-                        String prediction=memory.getString(key,key);
-                        chip("↗ "+prediction,false,() -> {ic().commitText(prediction,1);reset();refresh();});
-                        if (++count==8) break;
-                    }
-                }
-            }
+            showCandidates();
         }
     }
 
-    private void symbols(String type,int page) {
-        List<String> items=engine.lookup(type);
-        strip.removeAllViews();
-        scroll.scrollTo(0,0);
-        chip("戻る",true,this::refresh);
-        if (page>0) chip("前",false,() -> symbols(type,page-1));
-        if ((page+1)*40<items.size()) chip("次",false,() -> symbols(type,page+1));
-        for (int i=page*40;i<Math.min(items.size(),page*40+40);i++) {
-            String s=items.get(i);
-            chip(s,false,() -> ic().commitText(s,1));
+    private void openSymbols(boolean emoji) {
+        finishAll();
+        symbolsOpen=true;
+        grid.setVisibility(View.GONE);
+        panel.setVisibility(View.GONE);
+        symbolPicker.open(engine,emoji,!privateField,board.getWidth());
+    }
+
+    private void closeSymbols() {
+        symbolsOpen=false;
+        symbolPicker.close();
+    }
+
+    private void insertSymbol(String symbol) {
+        if (ic()==null) return;
+        boolean refreshBar=!privateField && continuationEnabled() && !learning.continuations().isEmpty();
+        learning.breakChain();
+        ic().commitText(symbol,1);
+        if (refreshBar) {
+            strip.removeAllViews();
+            actions.removeAllViews();
+            scroll.scrollTo(0,0);
+            idleBar();
         }
+    }
+
+    private void deleteFromSymbols() {
+        if (ic()==null) return;
+        undoLearning(1);
+        sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL);
     }
 
     @Override public void onDestroy() {
@@ -340,22 +745,33 @@ public class Keyboard extends InputMethodService {
     }
 
     private void convert() {
+        convert("");
+    }
+
+    private void convert(String preview) {
         nano.cancel();
-        Map<String,?> learned=privateField ? Collections.emptyMap() : memory.getAll();
-        choices=engine.candidates(word,learned);
+        rawChoices=engine.candidates(word,Collections.emptyMap());
+        if (!preview.isEmpty()) {
+            rawChoices.remove(preview);
+            rawChoices.add(0,preview);
+        }
+        choices=privateField ? rawChoices : learning.apply(word,rawChoices);
         display();
         if (privateField || editing || word.length()>80) return;
         nano.request(context,word,results -> {
-            if (ic()==null || !active() || selected!=0 || editing) return;
-            choices=Engine.merge(word,learned,results,choices);
+            if (ic()==null || !active() || choiceMade || editing) return;
+            rawChoices=Engine.merge(word,Collections.emptyMap(),results,rawChoices);
+            choices=learning.apply(word,rawChoices);
             display();
             refresh();
         });
     }
 
     private void compose() {
-        boundary=0;
-        selected=0;
+        leaveClauses();
+        expanded=allLoaded=false;
+        choiceMade=false;
+        page=selected=0;
         word=engine.reading.toString();
         if (!active()) {
             ic().commitText("",1);
@@ -367,51 +783,272 @@ public class Keyboard extends InputMethodService {
     }
 
     private void display() {
-        ic().setComposingText(editing ? engine.reading.toString() :
-            choices.get(selected)+engine.reading.substring(word.length()),1);
-    }
-
-    private void commit(boolean learn) {
-        if (!active()) return;
-        String value=editing ? engine.reading.toString() : choices.get(selected);
-        if (learn && !privateField && word.length()<=24) {
-            SharedPreferences.Editor change=memory.edit();
-            Map<String,?> old=memory.getAll();
-            if (old.size()>=500 && !old.containsKey(word)) change.remove(old.keySet().iterator().next());
-            change.putString(word,value).apply();
+        if (clauseIndex>=0) {
+            StringBuilder text=new StringBuilder();
+            int start=0;
+            for (int i=0;i<clauseTexts.size();i++) {
+                if (i==clauseIndex) start=text.length();
+                text.append(clauseTexts.get(i));
+            }
+            SpannableString highlighted=new SpannableString(text);
+            highlighted.setSpan(new BackgroundColorSpan(0xffd3e8ff),start,
+                    start+clauseTexts.get(clauseIndex).length(),Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            ic().setComposingText(highlighted,1);
+        } else {
+            ic().setComposingText(editing ? engine.reading.toString() : choices.get(selected),1);
         }
-        String rest=engine.reading.substring(word.length());
-        String preceding=context+value;
-        ic().commitText(value,1);
-        reset();
-        if (!rest.isEmpty()) {
-            if (!privateField) context=preceding.substring(Math.max(0,preceding.length()-96));
-            for (char c:rest.toCharArray()) engine.insert(c);
-            compose();
-        } else refresh();
     }
 
-    private void finishAll() {
-        if (!active()) return;
-        ic().finishComposingText();
+    private boolean continuationEnabled() {
+        return prefs.getBoolean("predict.continuation",true);
+    }
+
+    private String beforeCursor() {
+        CharSequence before=ic()==null ? null : ic().getTextBeforeCursor(96,0);
+        return before==null ? "" : before.toString();
+    }
+
+    private void undoLearning(int length) {
+        if (privateField || !continuationEnabled()) return;
+        String before=beforeCursor();
+        String trimmed=Learning.withoutMarks(before);
+        if (length>before.length()-trimmed.length()) learning.undo(trimmed);
+    }
+
+    private void record(String reading,String text,String plain,boolean picked,List<Learning.Word> parts) {
+        if (privateField || reading.isEmpty()) return;
+        Learning.Commit commit=learning.commit(reading,text,plain,picked,continuationEnabled(),parts);
+        if (parts.isEmpty() && reading.length()>=3 && reading.length()<=Learning.MAX_READING) {
+            int stamp=learning.generation();
+            nano.splitForLearning(context,reading,text,segments -> {
+                List<Learning.Word> split=new ArrayList<>();
+                int start=0;
+                for (int i=0;i<segments.length;i+=2) {
+                    int end=start+Integer.parseInt(segments[i]);
+                    if (end>reading.length() || end<=start) return;
+                    split.add(new Learning.Word(reading.substring(start,end),segments[i+1],segments[i+1],false,false));
+                    start=end;
+                }
+                if (start==reading.length()) learning.addParts(reading,text,split,commit,stamp);
+                if (!active() && !privateField && board!=null && !grid.shaping && !symbolsOpen) refresh();
+            });
+        }
+    }
+
+    private List<Learning.Word> selectedParts(int count) {
+        List<Learning.Word> parts=new ArrayList<>();
+        int start=0;
+        for (int i=0;i<count;i++) {
+            int end=start+clauseLengths.get(i);
+            String text=clauseTexts.get(i), plain=chosenClauses.get(i);
+            parts.add(new Learning.Word(engine.reading.substring(start,end),text,plain==null ? text : plain,
+                    plain!=null,false));
+            start=end;
+        }
+        return parts;
+    }
+
+    private void acceptPrediction(Learning.Word prediction) {
+        if (ic()==null || privateField) return;
+        if (!active()) {
+            context=beforeCursor();
+            learning.checkCursor(context);
+        }
+        if (ic().commitText(prediction.text,1))
+            record(prediction.reading,prediction.text,prediction.text,false,Collections.emptyList());
         reset();
         refresh();
     }
 
-    private void move(int delta) {
+    private void commit(boolean picked) {
+        if (!active()) return;
+        if (clauseIndex<0) {
+            String value=editing ? engine.reading.toString() : choices.get(selected);
+            if (ic().commitText(value,1)) record(word,value,rawChoices.get(0),picked,Collections.emptyList());
+            reset();
+            refresh();
+            return;
+        }
+        StringBuilder head=new StringBuilder(), tail=new StringBuilder();
+        int end=0;
+        List<Learning.Word> parts=selectedParts(clauseIndex+1);
+        for (int i=0;i<clauseTexts.size();i++) {
+            String text=clauseTexts.get(i);
+            if (i<=clauseIndex) {
+                end+=clauseLengths.get(i);
+                head.append(text);
+            } else tail.append(text);
+        }
+        String rest=engine.reading.substring(end);
+        String preceding=context+head;
+        InputConnection connection=ic();
+        connection.beginBatchEdit();
+        try {
+            if (connection.commitText(head,1))
+                record(engine.reading.substring(0,end),head.toString(),head.toString(),false,parts);
+            reset();
+            if (!rest.isEmpty()) {
+                if (!privateField) context=preceding.substring(Math.max(0,preceding.length()-96));
+                for (char c:rest.toCharArray()) engine.insert(c);
+                word=rest;
+                convert(tail.toString());
+            }
+        } finally {
+            connection.endBatchEdit();
+        }
+        refresh();
+    }
+
+    private void choose(int index) {
+        if (ic()==null || !active() || clauseBusy || index>=choices.size()) return;
+        selected=index;
+        if (clauseIndex<0) {
+            commit(true);
+            return;
+        }
+        chosenClauses.putIfAbsent(clauseIndex,clauseTexts.get(clauseIndex));
+        clauseTexts.set(clauseIndex,choices.get(index));
+        expanded=false;
+        display();
+        if (clauseIndex+1<clauseTexts.size()) move(1,true);
+        else refresh();
+    }
+
+    private void finishAll() {
+        if (!active()) return;
+        if (clauseIndex<0) {
+            commit(editing || choiceMade);
+        } else {
+            String text=String.join("",clauseTexts);
+            if (ic().commitText(text,1))
+                record(engine.reading.toString(),text,text,false,selectedParts(clauseTexts.size()));
+            reset();
+            refresh();
+        }
+    }
+
+    private void leaveClauses() {
+        if (nativeClauses || clauseBusy) nano.clearClauses();
+        else nano.cancel();
+        clauseIndex=-1;
+        clauseLengths.clear();
+        clauseTexts.clear();
+        chosenClauses.clear();
+        clauseActions.clear();
+        nativeClauses=clauseBusy=false;
+    }
+
+    private void move(int delta,boolean focus) {
         if (!active()) {
-            sendDownUpKeyEvents(delta<0 ? KeyEvent.KEYCODE_DPAD_LEFT : KeyEvent.KEYCODE_DPAD_RIGHT);
+            learning.breakChain();
+            for (int i=0;i<Math.abs(delta);i++)
+                sendDownUpKeyEvents(delta<0 ? KeyEvent.KEYCODE_DPAD_LEFT : KeyEvent.KEYCODE_DPAD_RIGHT);
+            refresh();
         } else if (editing) {
             engine.cursor=Math.max(0,Math.min(engine.reading.length(),engine.cursor+delta));
             refresh();
         } else {
-            int len=engine.reading.length();
-            boundary=Math.min(len,Math.max(1,(boundary==0 ? len : boundary)+delta));
-            word=engine.reading.substring(0,boundary);
-            selected=0;
-            convert();
-            refresh();
+            if (delta==0) return;
+            clauseActions.add(new ClauseAction(delta,focus));
+            nextClauseAction();
         }
+    }
+
+    private void nextClauseAction() {
+        if (clauseBusy || clauseActions.isEmpty()) return;
+        ClauseAction action=clauseActions.remove();
+        String reading=engine.reading.toString();
+        String shown=choices.get(selected);
+        if (privateField || reading.length()>80 || (clauseIndex>=0 && !nativeClauses)) {
+            editDictionaryClauses(action,reading,shown);
+            return;
+        }
+        clauseBusy=true;
+        nano.editClauses(context,reading,shown,clauseIndex,action.delta,action.focus,result -> {
+            clauseBusy=false;
+            if (ic()==null || !active()) return;
+            if (result==null) {
+                editDictionaryClauses(action,reading,shown);
+                return;
+            }
+            List<Integer> lengths=new ArrayList<>();
+            List<String> texts=new ArrayList<>();
+            int edited=clauseIndex;
+            boolean samePrefix=true;
+            for (int i=0;i<result.segments.length/2;i++) {
+                int length=Integer.parseInt(result.segments[i*2]);
+                lengths.add(length);
+                samePrefix &= i<clauseLengths.size() && length==clauseLengths.get(i);
+                boolean keep=samePrefix && (action.focus || i<=edited);
+                if (!keep) chosenClauses.remove(i);
+                texts.add(keep ? clauseTexts.get(i) : result.segments[i*2+1]);
+            }
+            chosenClauses.keySet().removeIf(i -> i>=texts.size());
+            if (clauseIndex<0 && texts.size()==1) texts.set(0,shown);
+            nativeClauses=true;
+            showClauses(result.index,lengths,texts,Arrays.asList(result.options));
+            nextClauseAction();
+        });
+    }
+
+    private void editDictionaryClauses(ClauseAction action,String reading,String shown) {
+        List<Integer> lengths=new ArrayList<>(clauseLengths);
+        List<String> texts=new ArrayList<>(clauseTexts);
+        int index=clauseIndex;
+        if (index<0) {
+            lengths.add(reading.length());
+            texts.add(shown);
+            index=0;
+        }
+        if (action.focus) {
+            index=Math.max(0,Math.min(lengths.size()-1,index+action.delta));
+        } else {
+            int start=clauseStart(lengths,index);
+            int length=Math.max(1,Math.min(reading.length()-start,lengths.get(index)+action.delta));
+            if (length!=lengths.get(index)) {
+                int changed=index;
+                chosenClauses.keySet().removeIf(i -> i>=changed);
+                lengths.subList(index,lengths.size()).clear();
+                texts.subList(index,texts.size()).clear();
+                lengths.add(length);
+                texts.add(dictionary(reading.substring(start,start+length)).get(0));
+                if (start+length<reading.length()) {
+                    lengths.add(reading.length()-start-length);
+                    texts.add(dictionary(reading.substring(start+length)).get(0));
+                }
+            }
+        }
+        showClauses(index,lengths,texts,Collections.emptyList());
+        nextClauseAction();
+    }
+
+    private int clauseStart(List<Integer> lengths,int index) {
+        int start=0;
+        for (int i=0;i<index;i++) start+=lengths.get(i);
+        return start;
+    }
+
+    private List<String> dictionary(String reading) {
+        List<String> ranked=engine.candidates(reading,Collections.emptyMap());
+        return privateField ? ranked : learning.apply(reading,ranked);
+    }
+
+    private void showClauses(int index,List<Integer> lengths,List<String> texts,List<String> options) {
+        int start=clauseStart(lengths,index);
+        word=engine.reading.substring(start,start+lengths.get(index));
+        clauseIndex=index;
+        clauseLengths.clear();
+        clauseLengths.addAll(lengths);
+        clauseTexts.clear();
+        clauseTexts.addAll(texts);
+        LinkedHashSet<String> available=new LinkedHashSet<>();
+        available.add(texts.get(index));
+        available.addAll(options);
+        available.addAll(dictionary(word));
+        choices=new ArrayList<>(available);
+        page=selected=0;
+        display();
+        refresh();
     }
 
     private void press(int id,int dir) {
@@ -435,46 +1072,61 @@ public class Keyboard extends InputMethodService {
             if (dir>=set.length()) return;
             char c=set.charAt(dir);
             if (mode==0 && !password && ((c>='ぁ' && c<='ゖ') || c=='ー')) {
+                if (clauseIndex>=0 || (!editing && choiceMade)) finishAll();
                 if (!active() && !privateField) {
-                    CharSequence before=ic().getTextBeforeCursor(96,0);
-                    context=before==null ? "" : before.toString();
+                    context=beforeCursor();
+                    learning.checkCursor(context);
                 }
                 engine.insert(c);
                 compose();
             } else {
                 finishAll();
+                if (mode!=0 || id!=11) learning.breakChain();
                 ic().commitText(String.valueOf(shift==0 ? c : Character.toUpperCase(c)),1);
                 if (shift==1) { shift=0; refresh(); }
             }
             return;
         }
         switch (id) {
-            case 12: case 13:
+            case 12:
                 finishAll();
-                int target=id==12 ? 2 : 1;
-                mode=mode==target ? 0 : target;
+                learning.breakChain();
+                mode=dir==1 ? 2 : dir==3 ? 1 : dir==2 ? 0 : mode==0 ? 2 : mode==2 ? 1 : 0;
                 shift=0;
                 refresh();
                 break;
-            case 14: finishAll(); symbols("#emoji",0); break;
+            case 13: openSymbols(true); break;
+            case 14: openSymbols(false); break;
             case 15:
-                if (!active()) symbols("#faces",0);
-                else { editing=true; compose(); }
+                finishAll();
+                getSystemService(InputMethodManager.class).showInputMethodPicker();
                 break;
             case 16:
                 if (active()) { engine.delete(); compose(); }
-                else sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL);
+                else { undoLearning(1); sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL); refresh(); }
                 break;
             case 17:
+                if (dir==1 || dir==3) { move(dir==1 ? -1 : 1,true); break; }
+                if (clauseBusy) break;
                 if (editing) { editing=false; engine.cursor=engine.reading.length(); compose(); }
-                else if (active()) { nano.cancel(); selected=(selected+1)%choices.size(); display(); refresh(); }
-                else if (dir==1 || dir==3) move(dir==1 ? -1 : 1);
-                else ic().commitText(" ",1);
+                else if (active()) {
+                    nano.cancel();
+                    selected=(selected+1)%choices.size();
+                    page=selected/PAGE_SIZE;
+                    if (clauseIndex>=0) {
+                        chosenClauses.putIfAbsent(clauseIndex,clauseTexts.get(clauseIndex));
+                        clauseTexts.set(clauseIndex,choices.get(selected));
+                    } else choiceMade=true;
+                    display();
+                    refresh();
+                }
+                else { learning.breakChain(); ic().commitText(" ",1); refresh(); }
                 break;
-            case 18: case 19: move(id==18 ? -1 : 1); break;
+            case 18: case 19: move(id==18 ? -1 : 1,false); break;
             case 20:
-                if (active()) commit(editing || selected!=0 || boundary!=0);
+                if (active()) commit(editing || choiceMade);
                 else if (!sendDefaultEditorAction(true)) sendDownUpKeyEvents(KeyEvent.KEYCODE_ENTER);
+                else { learning.breakChain(); refresh(); }
                 break;
         }
     }

@@ -32,4 +32,18 @@ public class PortTest {
         assertEquals("い",Engine.merge("い",Collections.emptyMap(),new String[]{"伊"},
                 Collections.singletonList("い")).get(0));
     }
+
+    @Test public void movingTheBoardPreservesItsShapeUntilItReachesAnEdge() {
+        Mesh mesh=new Mesh();
+        float[] size=mesh.moveAll(mesh.p.clone(),.20f,0,0,0,1,1);
+        assertEquals(.8f,size[0],.00001f);
+        assertEquals(.20f,mesh.at(0,0,0),.00001f);
+        assertEquals(1,mesh.at(1,1,0),.00001f);
+        size=mesh.moveAll(mesh.p.clone(),-.10f,0,.2f,0,1,1);
+        assertEquals(1,size[0],.00001f);
+        assertEquals(.10f,mesh.at(0,0,0),.00001f);
+        assertEquals(.90f,mesh.at(1,1,0),.00001f);
+        mesh.moveAll(mesh.p.clone(),-1,1,.1f,0,.9f,1);
+        assertTrue(mesh.valid());
+    }
 }

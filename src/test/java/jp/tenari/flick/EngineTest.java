@@ -50,11 +50,33 @@ public class EngineTest {
         assertTrue(e.lookup("#faces").size()>100);
         assertTrue(e.lookup("unknown").isEmpty());
     }
+
+    @Test public void panelsHaveSeparateEmojiAndFaceCategories() {
+        assertTrue(e.lookup("#emoji.0").contains("😀"));
+        assertTrue(e.lookup("#emoji.9").contains("🏁"));
+        assertFalse(e.lookup("#emoji.9").contains("😀"));
+        List<String> smiles=e.lookup("#face.にこにこ");
+        List<String> greetings=e.lookup("#face.ばいばい");
+        assertFalse(smiles.isEmpty());
+        assertFalse(greetings.isEmpty());
+        assertNotEquals(smiles,greetings);
+        assertTrue(e.lookup("#face.かおもじ").size()>100);
+    }
     @Test public void memory() {
         assertEquals("今日",e.candidates("きょう",Collections.emptyMap()).get(0));
         List<String> items=e.candidates("きょう",Collections.singletonMap("きょう","きょう"));
         assertEquals("きょう",items.get(0));
         assertTrue(items.contains("キョウ"));
         assertEquals(1,Collections.frequency(items,"きょう"));
+    }
+
+    @Test public void predictionUsesUnmodifiedKanaButLeavesFullReadingsToConversion() {
+        assertEquals(1,Learning.match("だっ","だっこ"));
+        assertEquals(2,Learning.match("たつこ","だっこ"));
+        assertEquals(2,Learning.match("はひ","ぱぴぷ"));
+        assertEquals(0,Learning.match("だっこ","だっこ"));
+        assertEquals(0,Learning.match("だつこ","たっこ"));
+        assertEquals(0,Learning.match("","だっこ"));
+        assertEquals("おはよう",Learning.withoutMarks("おはよう。\n"));
     }
 }

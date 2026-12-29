@@ -14,6 +14,11 @@ final class Engine {
     private static final String[] CYCLES = ("あぁ いぃ うぅゔ えぇ おぉ かが きぎ くぐ けげ こご " +
         "さざ しじ すず せぜ そぞ ただ ちぢ つっづ てで とど はばぱ ひびぴ ふぶぷ へべぺ ほぼぽ やゃ ゆゅ よょ").split(" ");
 
+    static char baseKana(char wanted) {
+        for (String cycle:CYCLES) if (cycle.indexOf(wanted)>=0) return cycle.charAt(0);
+        return wanted;
+    }
+
     static int direction(float x, float y, float threshold) {
         if (Math.hypot(x,y) < threshold) return 0;
         if (Math.abs(x) > Math.abs(y)) return x < 0 ? 1 : 3;

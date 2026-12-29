@@ -32,11 +32,14 @@ for _, key, values in rows('lookup/translations'):
         for item in values.split(';'):
             if item:
                 add(key, item)
-for _, _, emoji in rows('lookup/emoji-groups'):
+for group, _, emoji in rows('lookup/emoji-groups'):
     add('#emoji', emoji)
-for _, faces in rows('lookup/kaomoji'):
+    add('#emoji.' + group, emoji)
+for reading, faces in rows('lookup/kaomoji'):
     for face in faces.split(';'):
         add('#faces', face)
+        if face:
+            add('#face.' + reading, face)
 
 # Big-endian offsets followed by UTF-8 records sorted by reading.
 with (out / 'words.dict').open('wb') as f:

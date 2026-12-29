@@ -4,8 +4,11 @@ import android.content.*;
 import android.graphics.*;
 import android.view.*;
 import android.widget.TextView;
+import java.util.ArrayDeque;
+import java.util.Arrays;
 
 final class Board extends ViewGroup {
+    static final int SLOT_COUNT=3;
     final Mesh mesh=new Mesh();
     private final SharedPreferences prefs;
     private final Region clip=new Region();
@@ -15,24 +18,114 @@ final class Board extends ViewGroup {
     private final Region[] hits=new Region[21];
     private final int[] colors=new int[21];
     boolean shaping,individual;
+    int heightPercent=100;
+    int pictureOpacity;
     private final Matrix transform=new Matrix();
     private final float[] dx=new float[21],dy=new float[21],scale=new float[21];
     private float startX,startY;
     private int selected=-1;
     private String prefix;
+    private final ArrayDeque<Shape> undo=new ArrayDeque<>();
+    private Shape beforeChange;
+    private RectF movingBounds;
+    private Runnable undoChanged;
+
+    private static final class Shape {
+        final float[] points, dx, dy, scale;
+        final int height;
+
+        Shape(Board board) {
+            points=board.mesh.p.clone();
+            dx=board.dx.clone();
+            dy=board.dy.clone();
+            scale=board.scale.clone();
+            height=board.heightPercent;
+        }
+
+        boolean matches(Board board) {
+            return height==board.heightPercent && Arrays.equals(points,board.mesh.p) &&
+                    Arrays.equals(dx,board.dx) && Arrays.equals(dy,board.dy) && Arrays.equals(scale,board.scale);
+        }
+    }
+
+    void startAdjusting(Runnable changed) {
+        undoChanged=changed;
+        shaping=true;
+        invalidate();
+    }
+
+    void beginChange() { beforeChange=new Shape(this); }
+
+    void endChange(boolean cancelled) {
+        Shape previous=beforeChange;
+        beforeChange=null;
+        movingBounds=null;
+        if (previous==null || previous.matches(this)) return;
+        if (cancelled) restore(previous);
+        else undo.addLast(previous);
+        if (undoChanged!=null) undoChanged.run();
+    }
+
+    boolean canUndo() { return !undo.isEmpty(); }
+
+    void undo() {
+        if (!canUndo()) return;
+        restore(undo.removeLast());
+        if (undoChanged!=null) undoChanged.run();
+    }
+
+    private void restore(Shape shape) {
+        System.arraycopy(shape.points,0,mesh.p,0,mesh.p.length);
+        System.arraycopy(shape.dx,0,dx,0,dx.length);
+        System.arraycopy(shape.dy,0,dy,0,dy.length);
+        System.arraycopy(shape.scale,0,scale,0,scale.length);
+        heightPercent=shape.height;
+        requestLayout();
+    }
+
+    void beginMove() {
+        beginChange();
+        movingBounds=new RectF();
+        RectF bounds=new RectF();
+        for (Path path:paths) {
+            path.computeBounds(bounds,true);
+            movingBounds.union(bounds);
+        }
+        for (int y=0;y<=12;y++) for (int x=0;x<=12;x++) {
+            float u=x/12f,v=y/12f;
+            movingBounds.union(mesh.at(u,v,0)*getWidth(),mesh.at(u,v,1)*getHeight());
+        }
+    }
+
+    void moveFromStart(float x,float y) {
+        int width=getWidth(), height=getHeight();
+        if (beforeChange==null || movingBounds==null || width==0 || height==0) return;
+        float[] factor=mesh.moveAll(beforeChange.points,x/width,y/height,
+                movingBounds.left/width,movingBounds.top/height,movingBounds.right/width,movingBounds.bottom/height);
+        for (int i=0;i<dx.length;i++) {
+            dx[i]=beforeChange.dx[i]*factor[0];
+            dy[i]=beforeChange.dy[i]*factor[1];
+        }
+        requestLayout();
+    }
 
     void resetShape() {
+        beginChange();
         mesh.reset();
-        java.util.Arrays.fill(dx,0);
-        java.util.Arrays.fill(dy,0);
-        java.util.Arrays.fill(scale,1);
+        Arrays.fill(dx,0);
+        Arrays.fill(dy,0);
+        Arrays.fill(scale,1);
+        if (!individual) heightPercent=100;
         requestLayout();
+        endChange(false);
     }
 
     void resize(float delta) {
         if (selected<0) return;
+        beginChange();
         scale[selected]=Math.max(.6f,Math.min(1.6f,scale[selected]+delta));
         requestLayout();
+        endChange(false);
     }
 
     void toggleMode() {
@@ -86,7 +179,12 @@ final class Board extends ViewGroup {
     }
 
     void reload() {
-        prefix=getResources().getConfiguration().orientation==2 ? "land." : "";
+        undo.clear();
+        beforeChange=null;
+        movingBounds=null;
+        undoChanged=null;
+        prefix=prefix(slot(),getResources().getConfiguration().orientation==2);
+        heightPercent=prefs.getInt(prefix+"board.height.percent",100);
         individual=false;
         selected=-1;
         for (int i=0;i<21;i++) {
@@ -101,8 +199,42 @@ final class Board extends ViewGroup {
         requestLayout();
     }
 
+    int slot() {
+        return Math.max(0,Math.min(SLOT_COUNT-1,prefs.getInt("board.slot",0)));
+    }
+
+    private static String prefix(int slot,boolean landscape) {
+        return (slot==0 ? "" : "slot"+slot+".")+(landscape ? "land." : "");
+    }
+
+    void selectSlot(int next) {
+        int current=slot();
+        if (next==current || next<0 || next>=SLOT_COUNT) return;
+        SharedPreferences.Editor edit=prefs.edit();
+        String initialized="board.slot."+next;
+        if (next>0 && !prefs.getBoolean(initialized,false)) {
+            for (boolean landscape:new boolean[]{false,true}) {
+                String from=prefix(current,landscape), to=prefix(next,landscape);
+                edit.putInt(to+"board.height.percent",prefs.getInt(from+"board.height.percent",100));
+                for (int i=0;i<21;i++) {
+                    for (String key:new String[]{"x"+i,"y"+i,"s"+i}) {
+                        if (prefs.contains(from+key)) edit.putFloat(to+key,prefs.getFloat(from+key,0));
+                    }
+                }
+                for (int i=0;i<18;i++) {
+                    String key="mesh"+i;
+                    if (prefs.contains(from+key)) edit.putFloat(to+key,prefs.getFloat(from+key,0));
+                }
+            }
+            edit.putBoolean(initialized,true);
+        }
+        edit.putInt("board.slot",next).apply();
+        reload();
+    }
+
     void save() {
         SharedPreferences.Editor edit=prefs.edit();
+        edit.putInt(prefix+"board.height.percent",heightPercent);
         for (int i=0;i<18;i++) edit.putFloat(prefix+"mesh"+i,mesh.p[i]);
         for (int i=0;i<21;i++) {
             edit.putFloat(prefix+"x"+i,dx[i]);
@@ -178,14 +310,16 @@ final class Board extends ViewGroup {
             View key=getChildAt(i);
             paint.setStyle(Paint.Style.FILL);
             paint.setColor(i==selected ? 0xff68c4ea : key.isPressed()?0xff90bde6:colors[i]);
+            if (pictureOpacity>0 && !key.isPressed() && i!=selected && colors[i]!=0xff145997)
+                paint.setAlpha(pictureOpacity*255/100);
             c.drawPath(paths[i],paint);
             c.save();
             c.clipPath(paths[i]);
             drawChild(c,key,getDrawingTime());
             c.restore();
             paint.setStyle(Paint.Style.STROKE);
-            paint.setStrokeWidth(3*dp);
-            paint.setColor(0xffd9e2ed);
+            paint.setStrokeWidth((pictureOpacity>0 ? 1 : 3)*dp);
+            paint.setColor(pictureOpacity>0 ? 0x6697a7b8 : 0xffd9e2ed);
             c.drawPath(paths[i],paint);
         }
         if (eraseKey!=null) drawErase(c);
@@ -210,6 +344,7 @@ final class Board extends ViewGroup {
             if (action==MotionEvent.ACTION_DOWN) {
                 selected=hit(x,y);
                 if (selected>=0) {
+                    beginChange();
                     startX=x-dx[selected]*getWidth();
                     startY=y-dy[selected]*getHeight();
                 }
@@ -219,6 +354,8 @@ final class Board extends ViewGroup {
                 dy[selected]=(y-startY)/getHeight();
                 requestLayout();
             }
+            if (action==MotionEvent.ACTION_UP || action==MotionEvent.ACTION_CANCEL)
+                endChange(action==MotionEvent.ACTION_CANCEL);
             return true;
         }
         if (shaping) {
@@ -229,9 +366,14 @@ final class Board extends ViewGroup {
                     double dist=Math.hypot(x-mesh.p[i]*getWidth(),y-mesh.p[i+1]*getHeight());
                     if (dist<best) { best=dist; drag=i/2; }
                 }
+                if (drag>=0) beginChange();
             } else if ((action==MotionEvent.ACTION_MOVE || action==MotionEvent.ACTION_UP) && drag>=0) {
                 mesh.move(drag,x/getWidth(),y/getHeight());
                 requestLayout();
+            }
+            if (action==MotionEvent.ACTION_UP || action==MotionEvent.ACTION_CANCEL) {
+                endChange(action==MotionEvent.ACTION_CANCEL);
+                drag=-1;
             }
             return true;
         }
