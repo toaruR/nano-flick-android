@@ -21,6 +21,9 @@ public class Keyboard extends InputMethodService {
     private SharedPreferences prefs, memory;
     private LinearLayout board, strip;
     private HorizontalScrollView scroll;
+    private EraseBar eraseBar;
+    /** ⌫ を滑らせて選んでいる、消す文字。選んでいなければ null。 */
+    private String erasing;
     private final Map<Integer,TextView> keys = new HashMap<>();
     private List<String> choices = Collections.emptyList();
     private int mode, selected, shift, boundary;
@@ -48,6 +51,7 @@ public class Keyboard extends InputMethodService {
     private InputConnection ic() { return getCurrentInputConnection(); }
     private boolean active() { return engine.reading.length() > 0; }
     private void reset() {
+        stopErase();
         nano.cancel();
         context="";
         engine.clear();
@@ -103,6 +107,8 @@ public class Keyboard extends InputMethodService {
         strip = new LinearLayout(this);
         scroll.addView(strip);
         board.addView(scroll,-1,dp(46));
+        eraseBar=new EraseBar(this);
+        board.addView(eraseBar,-1,dp(46));
         grid=new Board(this);
         board.addView(grid,-1,dp(240));
         keys.clear();
@@ -147,7 +153,7 @@ public class Keyboard extends InputMethodService {
         key.setOnClickListener(v -> press(id,0));
         key.setOnTouchListener(new View.OnTouchListener() {
             float x,y;
-            boolean repeated;
+            boolean repeated,sliding;
             final Runnable repeat = new Runnable() {
                 public void run() {
                     if (!key.isPressed() || !key.isAttachedToWindow()) return;
@@ -160,7 +166,7 @@ public class Keyboard extends InputMethodService {
                 int dir = Engine.direction(event.getX()-x,event.getY()-y,dp(16));
                 switch (event.getActionMasked()) {
                     case MotionEvent.ACTION_DOWN:
-                        x=event.getX(); y=event.getY(); repeated=false;
+                        x=event.getX(); y=event.getY(); repeated=sliding=false;
                         key.setPressed(true);
                         key.setAlpha(.6f);
                         if (prefs.getBoolean("sound",false)) getSystemService(android.media.AudioManager.class)
@@ -169,7 +175,22 @@ public class Keyboard extends InputMethodService {
                         if (id==16 || id==18 || id==19) key.postDelayed(repeat,400);
                         break;
                     case MotionEvent.ACTION_MOVE:
-                        if (id<12 && !Engine.KEYS[mode][id].isEmpty()) {
+                        if (id==16) {
+                            float density=getResources().getDisplayMetrics().density;
+                            int count=Engine.eraseCount(x/density,event.getX()/density);
+                            if (!sliding && !repeated && count>0 && ic()!=null) {
+                                sliding=true;
+                                key.removeCallbacks(repeat);
+                                erasing="";
+                                scroll.setVisibility(View.GONE);
+                                eraseBar.setVisibility(View.VISIBLE);
+                            }
+                            // 欄が変わって取り消されたら、指を離すまで何もしない
+                            if (sliding && erasing!=null) {
+                                chooseErase(count);
+                                grid.showErase(key,x,event.getX());
+                            }
+                        } else if (id<12 && !Engine.KEYS[mode][id].isEmpty()) {
                             String set = Engine.KEYS[mode][id];
                             key.setText(dir<set.length() ? set.substring(dir,dir+1) : label(id));
                         } else if (mode==0 && id<12) {
@@ -181,7 +202,11 @@ public class Keyboard extends InputMethodService {
                         key.removeCallbacks(repeat);
                         key.setPressed(false);
                         key.setAlpha(1);
-                        if (!repeated && event.getActionMasked()==MotionEvent.ACTION_UP) {
+                        if (sliding) {
+                            String text=erasing;
+                            stopErase();
+                            if (text!=null && event.getActionMasked()==MotionEvent.ACTION_UP) erase(text);
+                        } else if (!repeated && event.getActionMasked()==MotionEvent.ACTION_UP) {
                             if (dir==0) key.performClick();
                             else press(id,dir);
                         }
@@ -191,6 +216,40 @@ public class Keyboard extends InputMethodService {
             }
         });
         key.setSoundEffectsEnabled(false);
+    }
+
+    /** ⌫ を滑らせて消せる文。未確定の間は、カーソルより前の読み。 */
+    private String erasable() {
+        if (active()) return engine.reading.substring(0,engine.cursor);
+        CharSequence before=ic()==null ? null : ic().getTextBeforeCursor(500,0);
+        return before==null ? "" : before.toString();
+    }
+
+    private void chooseErase(int count) {
+        String text=erasable();
+        int at=Engine.eraseStart(text,count);
+        erasing=text.substring(at);
+        String kept=text.substring(Math.max(0,at-60),at);
+        // パスワードを帯に映さない
+        if (password) eraseBar.show(kept.replaceAll("(?s).","•"),erasing.replaceAll("(?s).","•"));
+        else eraseBar.show(kept,erasing);
+    }
+
+    private void stopErase() {
+        if (erasing==null) return;
+        erasing=null;
+        eraseBar.setVisibility(View.GONE);
+        scroll.setVisibility(View.VISIBLE);
+        grid.showErase(null,0,0);
+    }
+
+    /** 選んだ文字をまとめて消す。選んでいる間に欄が変わり、末尾が違っていたら何もしない。 */
+    private void erase(String text) {
+        if (ic()==null || text.isEmpty() || !erasable().endsWith(text)) return;
+        if (active()) {
+            for (int i=0;i<text.length();i++) engine.delete();
+            compose();
+        } else ic().deleteSurroundingText(text.length(),0);
     }
 
     private String label(int id) {

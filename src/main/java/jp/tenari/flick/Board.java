@@ -42,6 +42,41 @@ final class Board extends ViewGroup {
     }
     private int drag=-1;
     private View target;
+    private View eraseKey;
+    private float eraseStart,eraseX;
+
+    /** ⌫ の段に目盛りを重ね、つまみを指に合わせる。key が null なら消す。 */
+    void showErase(View key,float start,float x) {
+        eraseKey=key;
+        eraseStart=start;
+        eraseX=x;
+        invalidate();
+    }
+
+    private void drawErase(Canvas c) {
+        float right=eraseKey.getRight(),top=eraseKey.getTop()+2*dp,bottom=eraseKey.getBottom()-2*dp;
+        float center=(eraseKey.getLeft()+right)/2,middle=(top+bottom)/2,half=24*dp;
+        float knob=Math.max(half,Math.min(right-half,center+eraseX-eraseStart));
+        paint.setStyle(Paint.Style.FILL);
+        paint.setColor(0xffc2d2e4);
+        c.drawRoundRect(0,top,right,bottom,8*dp,8*dp,paint);
+        paint.setColor(0xff90bde6);
+        c.drawRoundRect(knob,top,right,bottom,8*dp,8*dp,paint);
+        // つまみが目盛りに届くと 1 文字増える
+        paint.setColor(0xff6b7f94);
+        float step=Engine.eraseStep(eraseStart/dp)*dp;
+        int index=0;
+        for (float tick=center-Engine.ERASE_SLACK*dp;tick>4*dp;tick-=step) {
+            float length=(index++%5==4 ? 8 : 4)*dp;
+            c.drawRect(tick-.75f*dp,middle-length,tick+.75f*dp,middle+length,paint);
+        }
+        paint.setColor(0xff145997);
+        c.drawRoundRect(knob-half,top,knob+half,bottom,8*dp,8*dp,paint);
+        paint.setColor(-1);
+        paint.setTextSize(18*dp);
+        paint.setTextAlign(Paint.Align.CENTER);
+        c.drawText("⌫",knob,middle-(paint.ascent()+paint.descent())/2,paint);
+    }
 
     Board(Context context) {
         super(context);
@@ -153,6 +188,7 @@ final class Board extends ViewGroup {
             paint.setColor(0xffd9e2ed);
             c.drawPath(paths[i],paint);
         }
+        if (eraseKey!=null) drawErase(c);
         if (shaping && !individual) {
             paint.setStyle(Paint.Style.FILL);
             paint.setColor(0xdd006abe);

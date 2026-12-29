@@ -33,6 +33,16 @@ public class EngineTest {
             assertEquals(cases[m][1].substring(i,i+1),e.reading.toString());
         }
     }
+    @Test public void eraseRange() {
+        float[][] cases={{350,350,0},{350,331,0},{350,330,1},{350,318,2},{350,0,28},{350,400,0},{220,192,2}};
+        for (float[] c:cases) assertEquals((int)c[2],Engine.eraseCount(c[0],c[1]));
+        assertEquals(5,Engine.eraseStep(30),0);
+        String text="金曜に\n会う👍";
+        int[] starts={8,6,5,4,3,2,1,0,0};
+        for (int i=0;i<starts.length;i++) assertEquals(starts[i],Engine.eraseStart(text,i));
+        assertEquals(0,Engine.eraseStart("",3));
+        assertEquals(1,Engine.eraseStart("家👨‍👩‍👧",1));
+    }
     @Test public void dictionary() {
         assertTrue(e.lookup("にほん").contains("日本"));
         assertTrue(e.lookup("きょう").contains("今日"));

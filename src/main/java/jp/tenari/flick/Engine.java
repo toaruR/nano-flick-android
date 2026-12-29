@@ -20,6 +20,27 @@ final class Engine {
         return y < 0 ? 2 : 4;
     }
 
+    /** ⌫ を滑らせて 1 文字目を選ぶまでの幅 (dp)。タップのぶれと区別する。 */
+    static final float ERASE_SLACK=20;
+
+    /** 1 文字分の幅 (dp)。⌫ を左寄りに置いていると、選べる数を保つために狭くする。 */
+    static float eraseStep(float start) { return Math.min(12,Math.max(5,(start-ERASE_SLACK)/25)); }
+
+    /** start で触れた指が x にあるときに消す文字数 (dp)。右へ戻せば減る。 */
+    static int eraseCount(float start,float x) {
+        float distance=start-x-ERASE_SLACK;
+        return distance<0 ? 0 : (int)(distance/eraseStep(start))+1;
+    }
+
+    /** 末尾から count 文字の始まり。絵文字などの途中では切らない。 */
+    static int eraseStart(String text,int count) {
+        java.text.BreakIterator it=java.text.BreakIterator.getCharacterInstance(Locale.ROOT);
+        it.setText(text);
+        int at=it.last();
+        while (count-->0 && at>0) at=it.previous();
+        return at;
+    }
+
     final StringBuilder reading = new StringBuilder();
     int cursor;
     void insert(char c) { reading.insert(cursor++, c); }
