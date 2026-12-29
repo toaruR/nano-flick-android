@@ -36,6 +36,17 @@ final class Engine {
         }
     }
 
+    /** 直前のかなに濁点か半濁点を付ける。付かない字はそのまま。 */
+    void mark(boolean handakuten) {
+        if (cursor == 0) return;
+        String marked = handakuten ? "ぱぴぷぺぽ" : "ゔがぎぐげござじずぜぞだぢづでどばびぶべぼ";
+        for (String cycle : CYCLES) {
+            if (cycle.indexOf(reading.charAt(cursor-1)) < 0) continue;
+            for (char c : cycle.toCharArray()) if (marked.indexOf(c) >= 0) reading.setCharAt(cursor-1,c);
+            return;
+        }
+    }
+
     private final ByteBuffer data;
     Engine(ByteBuffer data) { this.data = data; }
 

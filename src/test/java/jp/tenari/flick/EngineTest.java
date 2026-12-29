@@ -24,6 +24,15 @@ public class EngineTest {
         e.cursor=1; e.delete(); e.insert('か'); e.modify();
         assertEquals("がっ",e.reading.toString());
     }
+    @Test public void marks() {
+        String[][] cases={{"うかつっはぱがあ","ゔがづづばばがあ"},{"はばへぱか","ぱぱぺぱか"}};
+        for (int m=0;m<2;m++) for (int i=0;i<cases[m][0].length();i++) {
+            e.clear();
+            e.insert(cases[m][0].charAt(i));
+            e.mark(m==1);
+            assertEquals(cases[m][1].substring(i,i+1),e.reading.toString());
+        }
+    }
     @Test public void dictionary() {
         assertTrue(e.lookup("にほん").contains("日本"));
         assertTrue(e.lookup("きょう").contains("今日"));

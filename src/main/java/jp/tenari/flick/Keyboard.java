@@ -172,6 +172,8 @@ public class Keyboard extends InputMethodService {
                         if (id<12 && !Engine.KEYS[mode][id].isEmpty()) {
                             String set = Engine.KEYS[mode][id];
                             key.setText(dir<set.length() ? set.substring(dir,dir+1) : label(id));
+                        } else if (mode==0 && id<12) {
+                            key.setText(dir==0 ? label(id) : dir==1 ? "゛" : dir==3 ? "゜" : "");
                         }
                         break;
                     case MotionEvent.ACTION_CANCEL:
@@ -359,7 +361,10 @@ public class Keyboard extends InputMethodService {
             String set=Engine.KEYS[mode][id];
             if (set.isEmpty()) {
                 if (mode==0) {
-                    if (active()) { engine.modify(); compose(); }
+                    if (!active() || dir==2 || dir==4) return;
+                    String before=engine.reading.toString();
+                    if (dir==0) engine.modify(); else engine.mark(dir==3);
+                    if (!before.equals(engine.reading.toString())) compose();
                 } else {
                     long now=SystemClock.uptimeMillis();
                     shift=shift==0 ? 1 : shift==1 && now-lastShift<=300 ? 2 : 0;
