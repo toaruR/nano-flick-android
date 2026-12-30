@@ -68,12 +68,26 @@ public class PortTest {
             assertEquals(x,mesh.p[index],.00001f);
             assertEquals(y,mesh.p[index+1],.00001f);
 
-            float squeeze=corner==6 ? .035f : .10f;
-            mesh.move(corner,warped[index]+(corner%3==0 ? squeeze : -squeeze),
-                    warped[index+1]+(corner<3 ? squeeze : -squeeze));
-            assertEquals(x,mesh.p[index],.00001f);
-            assertEquals(y,mesh.p[index+1],.00001f);
+            int rowEdge=corner<3 ? 1 : 7;
+            int columnEdge=corner%3==0 ? 3 : 5;
+            for (int i=0;i<9;i++) {
+                if (i==corner) continue;
+                float factor=i==rowEdge || i==columnEdge ? .5f : 0;
+                assertEquals(warped[2*i]+(x-warped[index])*factor,mesh.p[2*i],.00001f);
+                assertEquals(warped[2*i+1]+(y-warped[index+1])*factor,mesh.p[2*i+1],.00001f);
+            }
         }
+    }
+
+    @Test public void cornerStopsBeforeCollapsingAndEdgesFollowTheActualMovement() {
+        Mesh mesh=new Mesh();
+        mesh.move(0,1,1);
+        assertTrue(mesh.valid());
+        assertTrue(mesh.p[0]>0 && mesh.p[0]<1);
+        assertEquals(.5f+mesh.p[0]*.5f,mesh.p[2],.00001f);
+        assertEquals(mesh.p[1]*.5f,mesh.p[3],.00001f);
+        assertEquals(mesh.p[0]*.5f,mesh.p[6],.00001f);
+        assertEquals(.5f+mesh.p[1]*.5f,mesh.p[7],.00001f);
     }
 
     @Test public void learnedThenModelThenRemainingDictionary() {

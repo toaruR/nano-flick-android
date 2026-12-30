@@ -13,6 +13,7 @@ final class Board extends ViewGroup {
     private static final int OUTLINE_POINTS=4*EDGE_SAMPLES;
     private static final int CORNER_TRIM_DP=8;
     private static final int SHARP_CORNER_TRIM_DP=20;
+    private static final int HANDLE_RADIUS_DP=14;
     final Mesh mesh=new Mesh();
     private final SharedPreferences prefs;
     private final Region clip=new Region();
@@ -220,27 +221,8 @@ final class Board extends ViewGroup {
     }
 
     void selectSlot(int next) {
-        int current=slot();
-        if (next==current || next<0 || next>=SLOT_COUNT) return;
-        SharedPreferences.Editor edit=prefs.edit();
-        String initialized="board.slot."+next;
-        if (next>0 && !prefs.getBoolean(initialized,false)) {
-            for (boolean landscape:new boolean[]{false,true}) {
-                String from=prefix(current,landscape), to=prefix(next,landscape);
-                edit.putInt(to+"board.height.percent",prefs.getInt(from+"board.height.percent",100));
-                for (int i=0;i<21;i++) {
-                    for (String key:new String[]{"x"+i,"y"+i,"s"+i}) {
-                        if (prefs.contains(from+key)) edit.putFloat(to+key,prefs.getFloat(from+key,0));
-                    }
-                }
-                for (int i=0;i<18;i++) {
-                    String key="mesh"+i;
-                    if (prefs.contains(from+key)) edit.putFloat(to+key,prefs.getFloat(from+key,0));
-                }
-            }
-            edit.putBoolean(initialized,true);
-        }
-        edit.putInt("board.slot",next).apply();
+        if (next==slot() || next<0 || next>=SLOT_COUNT) return;
+        prefs.edit().putInt("board.slot",next).apply();
         reload();
     }
 
@@ -398,7 +380,7 @@ final class Board extends ViewGroup {
             paint.setStyle(Paint.Style.FILL);
             paint.setColor(0xdd006abe);
             for (int i=0;i<18;i+=2)
-                c.drawCircle(mesh.p[i]*getWidth(),mesh.p[i+1]*getHeight(),14*dp,paint);
+                c.drawCircle(mesh.p[i]*getWidth(),mesh.p[i+1]*getHeight(),HANDLE_RADIUS_DP*dp,paint);
         }
     }
 
@@ -432,14 +414,24 @@ final class Board extends ViewGroup {
         if (shaping) {
             if (action==MotionEvent.ACTION_DOWN) {
                 double best=40*dp;
+                double bestCorner=HANDLE_RADIUS_DP*dp;
+                int corner=-1;
                 drag=-1;
                 for (int i=0;i<18;i+=2) {
                     double dist=Math.hypot(x-mesh.p[i]*getWidth(),y-mesh.p[i+1]*getHeight());
                     if (dist<best) { best=dist; drag=i/2; }
+                    if (Mesh.isCorner(i/2) && dist<=bestCorner) { bestCorner=dist; corner=i/2; }
                 }
-                if (drag>=0) beginChange();
-            } else if ((action==MotionEvent.ACTION_MOVE || action==MotionEvent.ACTION_UP) && drag>=0) {
-                mesh.move(drag,x/getWidth(),y/getHeight());
+                if (corner>=0) drag=corner;
+                if (drag>=0) {
+                    beginChange();
+                    startX=x;
+                    startY=y;
+                }
+            } else if ((action==MotionEvent.ACTION_MOVE || action==MotionEvent.ACTION_UP) &&
+                    drag>=0 && beforeChange!=null) {
+                mesh.move(drag,beforeChange.points[2*drag]+(x-startX)/getWidth(),
+                        beforeChange.points[2*drag+1]+(y-startY)/getHeight());
                 requestLayout();
             }
             if (action==MotionEvent.ACTION_UP || action==MotionEvent.ACTION_CANCEL) {

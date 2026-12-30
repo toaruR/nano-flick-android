@@ -25,6 +25,10 @@ public class Keyboard extends InputMethodService {
     private Learning learning;
     private UserDictionary userDictionary;
     private LinearLayout board, toolbar, strip, actions, panel;
+    private View closeButton, inputSwitcher;
+    private View navigationDecor;
+    private int systemBackId, systemSwitcherId;
+    private final ViewTreeObserver.OnPreDrawListener navigationVisibility=this::syncNavigationButtons;
     private LinearLayout adjustActions, adjustTools;
     private static final int ADJUST_ROW_HEIGHT=48;
     private SymbolPicker symbolPicker;
@@ -250,6 +254,46 @@ public class Keyboard extends InputMethodService {
             board.setBackgroundColor(0xffd9e2ed);
             grid.pictureOpacity=0;
         }
+    }
+
+    @Override public void onWindowShown() {
+        super.onWindowShown();
+        if (navigationDecor!=null || getWindow()==null || getWindow().getWindow()==null) return;
+        navigationDecor=getWindow().getWindow().getDecorView();
+        // Android has no public per-button visibility callback for the system bar.
+        // When the framework renders it in this window, inspect its views directly.
+        systemBackId=getResources().getIdentifier("input_method_nav_back","id","android");
+        systemSwitcherId=getResources().getIdentifier("input_method_nav_ime_switcher","id","android");
+        navigationDecor.getViewTreeObserver().addOnPreDrawListener(navigationVisibility);
+    }
+
+    @Override public void onWindowHidden() {
+        stopWatchingNavigation();
+        super.onWindowHidden();
+    }
+
+    private void stopWatchingNavigation() {
+        if (navigationDecor==null) return;
+        ViewTreeObserver observer=navigationDecor.getViewTreeObserver();
+        if (observer.isAlive()) observer.removeOnPreDrawListener(navigationVisibility);
+        navigationDecor=null;
+    }
+
+    private boolean syncNavigationButtons() {
+        boolean changed=syncNavigationButton(closeButton,systemBackId);
+        changed|=syncNavigationButton(inputSwitcher,systemSwitcherId);
+        return !changed;
+    }
+
+    private boolean syncNavigationButton(View toolbarButton,int systemId) {
+        if (toolbarButton==null || navigationDecor==null) return false;
+        View systemButton=systemId==0 ? null : navigationDecor.findViewById(systemId);
+        boolean visible=systemButton!=null && systemButton.isShown() &&
+                systemButton.getWidth()>0 && systemButton.getHeight()>0 && systemButton.getAlpha()>0;
+        int visibility=visible ? View.GONE : View.VISIBLE;
+        if (toolbarButton.getVisibility()==visibility) return false;
+        toolbarButton.setVisibility(visibility);
+        return true;
     }
 
     private void updateHeight() {
@@ -567,7 +611,7 @@ public class Keyboard extends InputMethodService {
         for (int i=0;i<Board.SLOT_COUNT;i++) {
             int slot=i;
             boolean current=grid.slot()==slot;
-            TextView button=addChip(slots,String.valueOf(slot+1),current ? -1 : 0xffd0d5df,14,dp(30),
+            TextView button=addChip(slots,String.valueOf(slot+1),current ? 0xffbcc1ca : 0xffd0d5df,14,dp(30),
                     () -> { grid.selectSlot(slot); updateHeight(); refresh(); });
             button.setContentDescription("盤面 "+(slot+1));
             button.setSelected(current);
@@ -576,14 +620,14 @@ public class Keyboard extends InputMethodService {
     }
 
     private void idleActions() {
-        addChip(actions,"🌍",0xffd9e2ed,16,dp(36),
-                () -> getSystemService(InputMethodManager.class).showInputMethodPicker())
-                .setContentDescription("入力方式を切り替える");
-        toolbarIcon("キーボードを閉じる",false,this::closeKeyboard);
+        inputSwitcher=addChip(actions,"🌍",0xffd9e2ed,16,dp(36),
+                () -> getSystemService(InputMethodManager.class).showInputMethodPicker());
+        inputSwitcher.setContentDescription("入力方式を切り替える");
+        closeButton=toolbarIcon("キーボードを閉じる",false,this::closeKeyboard);
         toolbarIcon("盤面を調整",true,() -> { grid.startAdjusting(this::updateUndo); refresh(); });
     }
 
-    private void toolbarIcon(String description,boolean adjust,Runnable action) {
+    private View toolbarIcon(String description,boolean adjust,Runnable action) {
         View icon=new View(this) {
             private final android.graphics.Paint paint=new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
 
@@ -618,6 +662,7 @@ public class Keyboard extends InputMethodService {
         icon.setOnClickListener(v -> action.run());
         icon.setFocusable(true);
         actions.addView(icon,dp(42),-1);
+        return icon;
     }
 
     private TextView candidate(String text,boolean current,boolean inGrid) {
@@ -731,6 +776,8 @@ public class Keyboard extends InputMethodService {
         undoButton=null;
         strip.removeAllViews();
         actions.removeAllViews();
+        closeButton=null;
+        inputSwitcher=null;
         scroll.scrollTo(0,0);
         grid.setVisibility(expanded ? View.GONE : View.VISIBLE);
         panel.setVisibility(expanded ? View.VISIBLE : View.GONE);
@@ -829,6 +876,7 @@ public class Keyboard extends InputMethodService {
     }
 
     @Override public void onDestroy() {
+        stopWatchingNavigation();
         nano.destroy();
         board=null;
         super.onDestroy();

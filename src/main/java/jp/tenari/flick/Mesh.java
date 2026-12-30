@@ -55,12 +55,52 @@ final class Mesh {
         return (p[b]-p[a])*(p[c+1]-p[a+1])-(p[b+1]-p[a+1])*(p[c]-p[a]);
     }
 
+    static boolean isCorner(int index) {
+        return index==0 || index==2 || index==6 || index==8;
+    }
+
     void move(int index,float x,float y) {
         int i=index*2;
         float oldX=p[i],oldY=p[i+1];
-        p[i]=Math.max(0,Math.min(1,x));
-        p[i+1]=Math.max(0,Math.min(1,y));
-        if (!valid()) { p[i]=oldX; p[i+1]=oldY; }
+        x=Math.max(0,Math.min(1,x));
+        y=Math.max(0,Math.min(1,y));
+        if (!Float.isFinite(x) || !Float.isFinite(y) || (x==oldX && y==oldY)) return;
+        if (isCorner(index)) {
+            moveCorner(index,x,y);
+        } else {
+            p[i]=x;
+            p[i+1]=y;
+            if (!valid()) { p[i]=oldX; p[i+1]=oldY; }
+        }
+    }
+
+    private void moveCorner(int index,float x,float y) {
+        float[] original=p.clone();
+        int corner=2*index;
+        int horizontal=index<3 ? 2 : 14;
+        int vertical=index%3==0 ? 6 : 10;
+        float dx=x-original[corner],dy=y-original[corner+1];
+        applyCorner(original,corner,horizontal,vertical,dx,dy);
+        if (valid()) return;
+
+        float low=0,high=1;
+        for (int step=0;step<12;step++) {
+            float mid=(low+high)*.5f;
+            applyCorner(original,corner,horizontal,vertical,dx*mid,dy*mid);
+            if (valid()) low=mid;
+            else high=mid;
+        }
+        applyCorner(original,corner,horizontal,vertical,dx*low,dy*low);
+    }
+
+    private void applyCorner(float[] original,int corner,int horizontal,int vertical,float dx,float dy) {
+        p[corner]=original[corner]+dx;
+        p[corner+1]=original[corner+1]+dy;
+        // Preserve each edge handle's offset from the midpoint of its two corners.
+        p[horizontal]=original[horizontal]+dx*.5f;
+        p[horizontal+1]=original[horizontal+1]+dy*.5f;
+        p[vertical]=original[vertical]+dx*.5f;
+        p[vertical+1]=original[vertical+1]+dy*.5f;
     }
 
     /** 縁まで移動し、すでに縁に付いている向きでは、反対側を寄せる。 */
