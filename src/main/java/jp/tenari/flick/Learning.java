@@ -12,17 +12,53 @@ final class Learning {
     private static final String BOUNDARIES="はがをにへとでものやか「」 　"+MARKS;
     static final Set<String> PARTICLES=new HashSet<>(Arrays.asList(
             "は","が","を","に","へ","と","で","も","の","や","から","まで","より"));
+    /** 語の後ろに付く助詞。なし、長いものの順。 */
+    private static final List<String> PARTICLE_TAILS=particleTails();
+
+    private static List<String> particleTails() {
+        List<String> sorted=new ArrayList<>(PARTICLES);
+        sorted.sort((a,b) -> {
+            int byLength=Integer.compare(b.length(),a.length());
+            return byLength!=0 ? byLength : b.compareTo(a);
+        });
+        List<String> tails=new ArrayList<>(sorted.size()+1);
+        tails.add("");
+        tails.addAll(sorted);
+        return Collections.unmodifiableList(tails);
+    }
 
     static final class Word {
         final String reading,text,plain;
         final boolean chosen,sentence;
+        final Word source;
 
         Word(String reading,String text,String plain,boolean chosen,boolean sentence) {
+            this(reading,text,plain,chosen,sentence,null);
+        }
+
+        Word(String reading,String text,String plain,boolean chosen,boolean sentence,Word source) {
             this.reading=reading;
             this.text=text;
             this.plain=plain;
             this.chosen=chosen;
             this.sentence=sentence;
+            this.source=source;
+        }
+
+        Word origin() { return source==null ? this : source; }
+
+        boolean sameEntry(Word other) {
+            return other!=null && reading.equals(other.reading) && text.equals(other.text);
+        }
+    }
+
+    static final class Replacement {
+        final String text;
+        final List<Word> used;
+
+        Replacement(String text,List<Word> used) {
+            this.text=text;
+            this.used=used;
         }
     }
 
@@ -65,6 +101,11 @@ final class Learning {
         return instance;
     }
 
+    /** テスト用のメモリ内インスタンス。 */
+    Learning() {
+        saved=null;
+    }
+
     private Learning(Context context) {
         saved=context.getSharedPreferences("conversion_history",0);
         if (!saved.contains("words")) {
@@ -98,11 +139,15 @@ final class Learning {
     }
 
     private void save() {
+        if (saved==null) return;
         JSONArray entries=new JSONArray(), following=new JSONArray();
         for (Word word:words) entries.put(json(word));
         for (Link link:links) following.put(new JSONArray().put(link.before).put(json(link.next)).put(link.count));
         saved.edit().putString("words",entries.toString()).putString("links",following.toString()).apply();
     }
+
+    boolean isEmpty() { return words.isEmpty(); }
+    boolean hasLinks() { return !links.isEmpty(); }
 
     void clear() {
         generation++;
@@ -120,6 +165,101 @@ final class Learning {
         links.removeIf(link -> link.next.reading.equals(entry.reading) && link.next.text.equals(entry.text));
         breakChain();
         save();
+    }
+
+    /** 長押しで選んだ候補の元になった語を忘れる。 */
+    void forget(List<Word> forgotten) {
+        if (forgotten.isEmpty()) return;
+        boolean removed=words.removeIf(entry -> {
+            for (Word target:forgotten) if (entry.sameEntry(target)) return true;
+            return false;
+        });
+        if (removed) {
+            generation++;
+            save();
+        }
+    }
+
+    /** 今出している続きを忘れる。⌫ で直前の確定を取り消しても戻らず、次に続けて使えばまた覚える。 */
+    void forgetContinuation(String text) {
+        boolean removed=removeContinuationLinks(links,text);
+        for (Commit commit:recent) removeContinuationLinks(commit.previousLinks,text);
+        if (removed) save();
+    }
+
+    private boolean removeContinuationLinks(List<Link> target,String text) {
+        return target.removeIf(link -> link.next.text.equals(text) && (
+                link.next.sentence ? !lastSentence.isEmpty() && link.before.equals(lastSentence)
+                                   : !lastPhrase.isEmpty() && link.before.equals(lastPhrase)));
+    }
+
+    void forget(LearnedCandidate candidate) {
+        if (candidate==null) return;
+        if (candidate.continuation) forgetContinuation(candidate.text);
+        else forget(candidate.entries);
+    }
+
+    /** 覚えている中の、同じ語。 */
+    List<Word> known(String reading,String text) {
+        List<Word> found=new ArrayList<>();
+        for (Word word:words) if (word.reading.equals(reading) && word.text.equals(text)) found.add(word);
+        return found;
+    }
+
+    /** 予測や補正の元になった語。補正は覚えた語に助詞を付けていることがある。 */
+    List<Word> knownWithParticle(Word entry) {
+        if (entry==null) return Collections.emptyList();
+        Word origin=entry.origin();
+        for (String particle:PARTICLE_TAILS) {
+            if (particle.isEmpty() ||
+                    origin.reading.endsWith(particle) && origin.text.endsWith(particle)) {
+                String r=origin.reading.substring(0,origin.reading.length()-particle.length());
+                String t=origin.text.substring(0,origin.text.length()-particle.length());
+                List<Word> found=known(r,t);
+                if (!found.isEmpty()) return found;
+            }
+        }
+        return Collections.emptyList();
+    }
+
+    /** 変換候補が学習から出たものなら、その元。 */
+    LearnedCandidate learnedConversion(String reading,String text,String firstRaw) {
+        List<Word> found=new ArrayList<>(known(reading,text));
+        if (firstRaw!=null && !firstRaw.isEmpty()) {
+            Replacement kept=replacing(firstRaw,reading,true);
+            Replacement replaced=replacing(kept.text,reading,false);
+            List<Word> used=Collections.emptyList();
+            if (text.equals(kept.text)) used=kept.used;
+            else if (text.equals(replaced.text)) {
+                used=new ArrayList<>(kept.used.size()+replaced.used.size());
+                used.addAll(kept.used);
+                used.addAll(replaced.used);
+            }
+            for (Word entry:used) {
+                boolean present=false;
+                for (Word existing:found) if (existing.sameEntry(entry)) { present=true; break; }
+                if (!present) found.add(entry);
+            }
+        }
+        return found.isEmpty() ? null : LearnedCandidate.words(text,found);
+    }
+
+    /** 文節の候補が学習から出たものなら、その元。 */
+    LearnedCandidate learnedClause(String reading,String text) {
+        List<Word> found=known(reading,text);
+        return found.isEmpty() ? null : LearnedCandidate.words(text,found);
+    }
+
+    /** 予測や補正候補が学習から出たものなら、その元。 */
+    LearnedCandidate learnedWord(String text,Word entry) {
+        List<Word> found=knownWithParticle(entry);
+        return found.isEmpty() ? null : LearnedCandidate.words(text,found);
+    }
+
+    /** 確定後の続き候補が現在表示中なら、その元。 */
+    LearnedCandidate learnedContinuation(String text) {
+        for (Word next:continuations()) if (next.text.equals(text)) return LearnedCandidate.continuation(text);
+        return null;
     }
 
     private static boolean valid(String reading,String text) {
@@ -170,18 +310,32 @@ final class Learning {
     }
 
     List<String> apply(String reading,List<String> ranked) {
+        if (ranked.isEmpty()) return Collections.emptyList();
         LinkedHashSet<String> choices=new LinkedHashSet<>();
         Word chosen=choice(reading);
         if (chosen!=null) choices.add(chosen.text);
-        String first=ranked.get(0), withKana=first;
-        for (Word old:words) if (old.chosen && kana(old.text)) withKana=replace(old,withKana,reading);
-        choices.add(withKana);
-        String alternate=withKana;
-        for (Word old:words) if (old.chosen && !kana(old.text)) alternate=replace(old,alternate,reading);
-        choices.add(alternate);
+        Replacement kept=replacing(ranked.get(0),reading,true);
+        choices.add(kept.text);
+        Replacement alternate=replacing(kept.text,reading,false);
+        choices.add(alternate.text);
         // 残りの候補には、かなに直す前の表記も残す。
         choices.addAll(ranked);
         return new ArrayList<>(choices);
+    }
+
+    /** 文の中の語を覚えた表記に替え、替えるのに使った語と一緒に返す。 */
+    Replacement replacing(String text,String reading,boolean onlyKana) {
+        List<Word> used=new ArrayList<>();
+        String current=text;
+        for (Word old:words) {
+            if (!old.chosen || onlyKana!=kana(old.text)) continue;
+            String next=replace(old,current,reading);
+            if (!next.equals(current)) {
+                current=next;
+                used.add(old);
+            }
+        }
+        return new Replacement(current,used);
     }
 
     private static int onlyPlace(String part,String text) {
@@ -238,7 +392,7 @@ final class Learning {
             List<Word> rest=matches.apply(reading.substring(i+1),true);
             if (rest.isEmpty()) continue;
             for (Word word:rest) found.add(new Word(reading.substring(0,i+1)+word.reading,
-                    shown.substring(0,at+1)+word.text,word.plain,false,word.sentence));
+                    shown.substring(0,at+1)+word.text,word.plain,false,word.sentence,word.origin()));
             break;
         }
         return found;

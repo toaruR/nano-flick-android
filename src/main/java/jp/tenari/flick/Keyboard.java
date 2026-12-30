@@ -42,9 +42,13 @@ public class Keyboard extends InputMethodService {
     private EraseBar eraseBar;
     /** ⌫ を滑らせて選んでいる、消す文字。選んでいなければ null。 */
     private String erasing;
+    private ForgetBar forgetBar;
+    /** 長押しして、学習から消すか尋ねている候補。 */
+    private LearnedCandidate forgetting;
     private final Map<Integer,TextView> keys = new HashMap<>();
     private List<String> choices = Collections.emptyList();
     private List<String> rawChoices = Collections.emptyList();
+    private List<String> clauseOptions = Collections.emptyList();
     private List<Learning.Word> corrections = Collections.emptyList();
     private Map<String,Learning.Word> readingCorrections = Collections.emptyMap();
     private static final int PAGE_SIZE=100;
@@ -91,6 +95,7 @@ public class Keyboard extends InputMethodService {
     private boolean active() { return engine.reading.length() > 0; }
     private void reset() {
         stopErase();
+        forgetting=null;
         leaveClauses();
         context="";
         engine.clear();
@@ -211,6 +216,8 @@ public class Keyboard extends InputMethodService {
         board.addView(heightControl,-1,dp(42));
         eraseBar=new EraseBar(this);
         board.addView(eraseBar,-1,dp(46));
+        forgetBar=new ForgetBar(this,this::confirmForget,this::stopForgetting);
+        board.addView(forgetBar,-1,dp(46));
         grid=new Board(this);
         board.addView(grid,-1,dp(240));
         panel=new LinearLayout(this);
@@ -253,6 +260,7 @@ public class Keyboard extends InputMethodService {
 
     @Override public void onFinishInputView(boolean finishingInput) {
         super.onFinishInputView(finishingInput);
+        forgetting=null;
         if (board!=null) {
             closeSymbols();
             board.setBackgroundColor(0xffd9e2ed);
@@ -443,11 +451,10 @@ public class Keyboard extends InputMethodService {
                     case MotionEvent.ACTION_DOWN:
                         x=event.getX(); y=event.getY(); repeated=sliding=false;
                         cursorSteps=0;
+                        stopForgetting();
                         key.setPressed(true);
                         key.setAlpha(.6f);
-                        if (prefs.getBoolean("sound",false)) getSystemService(android.media.AudioManager.class)
-                                .playSoundEffect(android.media.AudioManager.FX_KEYPRESS_STANDARD);
-                        if (prefs.getBoolean("vibration",true)) key.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                        feedback(key);
                         if (id==16 || id==18 || id==19) key.postDelayed(repeat,400);
                         break;
                     case MotionEvent.ACTION_MOVE:
@@ -499,6 +506,127 @@ public class Keyboard extends InputMethodService {
             }
         });
         key.setSoundEffectsEnabled(false);
+    }
+
+    private void feedback(View view) {
+        if (prefs.getBoolean("sound",false)) getSystemService(android.media.AudioManager.class)
+                .playSoundEffect(android.media.AudioManager.FX_KEYPRESS_STANDARD);
+        if (prefs.getBoolean("vibration",true)) view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+    }
+
+    private void attachHold(TextView item,LearnedCandidate learned) {
+        if (learned==null) return;
+        item.setHapticFeedbackEnabled(false);
+        item.setOnLongClickListener(v -> {
+            startForgetting(v,learned);
+            return true;
+        });
+    }
+
+    private void startForgetting(View view,LearnedCandidate learned) {
+        if (ic()==null || learned==null) return;
+        feedback(view);
+        forgetting=learned;
+        refresh();
+    }
+
+    private void stopForgetting() {
+        if (forgetting==null) return;
+        forgetting=null;
+        refresh();
+    }
+
+    private LearnedCandidate learnedForChoice(int index) {
+        if (privateField || !active() || editing || clauseBusy || index<0 || index>=choices.size()) return null;
+        String text=choices.get(index);
+        if (clauseIndex>=0) return learning.learnedClause(word,text);
+        Learning.Word readingCorrection=readingCorrections.get(text);
+        if (readingCorrection!=null) return learning.learnedWord(text,readingCorrection);
+        String first=rawChoices.isEmpty() ? "" : rawChoices.get(0);
+        return learning.learnedConversion(word,text,first);
+    }
+
+    private boolean isCandidateVisible(LearnedCandidate candidate) {
+        if (privateField) return false;
+        if (candidate.continuation) {
+            if (active() || !continuationEnabled()) return false;
+            for (Learning.Word next:learning.continuations()) {
+                if (next.text.equals(candidate.text)) return true;
+            }
+            return false;
+        }
+        if (!active() || editing || clauseBusy) return false;
+        if (choices.contains(candidate.text)) return true;
+        if (clauseIndex>=0 || page!=0) return false;
+        if (!choices.isEmpty()) {
+            for (Learning.Word p:userDictionary.predictions(word,choices.get(0),choices)) {
+                if (p.text.equals(candidate.text)) return true;
+            }
+            for (Learning.Word p:learning.predictions(word,choices.get(0))) {
+                if (p.text.equals(candidate.text)) return true;
+            }
+        }
+        if (!choiceMade) {
+            for (Learning.Word c:corrections) {
+                if (c.text.equals(candidate.text)) return true;
+            }
+        }
+        return false;
+    }
+
+    private void confirmForget() {
+        LearnedCandidate target=forgetting;
+        if (target==null) return;
+        forgetting=null;
+        if (target.continuation) {
+            if (!active() && !privateField && continuationEnabled() &&
+                    learning.learnedContinuation(target.text)!=null) {
+                learning.forgetContinuation(target.text);
+            }
+            refresh();
+            return;
+        }
+        learning.forget(target.entries);
+        if (!active() || editing || clauseBusy) {
+            refresh();
+            return;
+        }
+        if (clauseIndex>=0) {
+            refreshCurrentClause(target.text);
+        } else {
+            selected=0;
+            choiceMade=false;
+            page=0;
+            setConversionChoices();
+            corrections=privateField || editing || word.length()>Learning.MAX_READING
+                    ? Collections.emptyList() : correctionChoices();
+            display();
+            refresh();
+        }
+    }
+
+    private void refreshCurrentClause(String forgottenText) {
+        if (clauseIndex<0 || clauseIndex>=clauseTexts.size()) return;
+        LinkedHashSet<String> fallback=new LinkedHashSet<>();
+        fallback.addAll(clauseOptions);
+        fallback.addAll(dictionary(word));
+        if (clauseTexts.get(clauseIndex).equals(forgottenText)) {
+            String original=chosenClauses.remove(clauseIndex);
+            if (original!=null && !original.equals(forgottenText)) {
+                clauseTexts.set(clauseIndex,original);
+            } else if (!fallback.isEmpty()) {
+                clauseTexts.set(clauseIndex,fallback.iterator().next());
+            }
+        }
+        LinkedHashSet<String> available=new LinkedHashSet<>();
+        available.add(clauseTexts.get(clauseIndex));
+        available.addAll(fallback);
+        choices=new ArrayList<>(available);
+        if (!privateField) choices=userDictionary.ranked(word,choices);
+        selected=Math.max(0,choices.indexOf(clauseTexts.get(clauseIndex)));
+        page=selected/PAGE_SIZE;
+        display();
+        refresh();
     }
 
     /** ⌫ を滑らせて消せる文。未確定の間は、カーソルより前の読み。 */
@@ -601,6 +729,7 @@ public class Keyboard extends InputMethodService {
             for (Learning.Word prediction:next) {
                 TextView item=candidate(prediction.text,false,false);
                 item.setOnClickListener(v -> acceptPrediction(prediction));
+                attachHold(item,LearnedCandidate.continuation(prediction.text));
                 strip.addView(item,-2,dp(34));
             }
             idleActions();
@@ -685,11 +814,13 @@ public class Keyboard extends InputMethodService {
     }
 
     private void turnPage(int next) {
+        forgetting=null;
         page=next;
         refresh();
     }
 
     private void toggleCandidates() {
+        forgetting=null;
         expanded=!expanded;
         if (expanded && !allLoaded && !clauseBusy && clauseIndex<0 && !privateField && word.length()<=80 &&
                 !readingCorrections.containsKey(choices.get(selected))) {
@@ -726,6 +857,7 @@ public class Keyboard extends InputMethodService {
             int index=i;
             TextView item=candidate(choices.get(i),i==selected,false);
             item.setOnClickListener(v -> choose(index));
+            attachHold(item,learnedForChoice(index));
             strip.addView(item,-2,dp(34));
             if (i==selected && i>first) scroll.post(() -> {
                 if (item.getParent()==strip && (item.getLeft()<scroll.getScrollX() ||
@@ -766,6 +898,7 @@ public class Keyboard extends InputMethodService {
                 int index=i;
                 TextView item=candidate(choices.get(i),i==selected,true);
                 item.setOnClickListener(v -> choose(index));
+                attachHold(item,learnedForChoice(index));
                 LinearLayout.LayoutParams layout=new LinearLayout.LayoutParams(0,dp(38),1);
                 layout.setMargins(dp(2),0,dp(2),0);
                 row.addView(item,layout);
@@ -787,6 +920,7 @@ public class Keyboard extends InputMethodService {
     private void addPrediction(Learning.Word prediction,boolean picked,String label) {
         TextView completion=candidate(label,false,false);
         completion.setOnClickListener(v -> acceptPrediction(prediction,picked));
+        attachHold(completion,privateField ? null : learning.learnedWord(prediction.text,prediction));
         strip.addView(completion,-2,dp(34));
     }
 
@@ -805,11 +939,15 @@ public class Keyboard extends InputMethodService {
         grid.setVisibility(expanded ? View.GONE : View.VISIBLE);
         panel.setVisibility(expanded ? View.VISIBLE : View.GONE);
         boolean adjusting=!active() && grid.shaping;
+        // 尋ねている間に候補が変わったら、尋ねるのをやめる
+        if (forgetting!=null && (adjusting || erasing!=null || !isCandidateVisible(forgetting))) forgetting=null;
         int adjustVisibility=adjusting ? View.VISIBLE : View.GONE;
         int heightVisibility=adjusting && changingHeight ? View.VISIBLE : View.GONE;
         boolean controlsChanged=adjustActions.getVisibility()!=adjustVisibility ||
                 heightControl.getVisibility()!=heightVisibility;
-        toolbar.setVisibility(adjusting || erasing!=null ? View.GONE : View.VISIBLE);
+        toolbar.setVisibility(adjusting || erasing!=null || forgetting!=null ? View.GONE : View.VISIBLE);
+        forgetBar.setVisibility(forgetting!=null ? View.VISIBLE : View.GONE);
+        if (forgetting!=null) forgetBar.show(forgetting.words());
         adjustActions.setVisibility(adjustVisibility);
         adjustTools.setVisibility(adjustVisibility);
         heightControl.setVisibility(heightVisibility);
@@ -873,6 +1011,7 @@ public class Keyboard extends InputMethodService {
 
     private void openSymbols(boolean emoji) {
         if (readingField) return;
+        forgetting=null;
         finishAll();
         symbolsOpen=true;
         grid.setVisibility(View.GONE);
@@ -1090,6 +1229,7 @@ public class Keyboard extends InputMethodService {
 
     private void acceptPrediction(Learning.Word prediction,boolean registered) {
         if (ic()==null || privateField) return;
+        forgetting=null;
         if (!active()) {
             context=beforeCursor();
             learning.checkCursor(context);
@@ -1145,6 +1285,7 @@ public class Keyboard extends InputMethodService {
 
     private void choose(int index) {
         if (ic()==null || !active() || clauseBusy || index>=choices.size()) return;
+        forgetting=null;
         selected=index;
         if (clauseIndex<0) {
             commit(true);
@@ -1177,6 +1318,7 @@ public class Keyboard extends InputMethodService {
         clauseIndex=-1;
         clauseLengths.clear();
         clauseTexts.clear();
+        clauseOptions=Collections.emptyList();
         chosenClauses.clear();
         clauseActions.clear();
         nativeClauses=clauseBusy=false;
@@ -1290,6 +1432,7 @@ public class Keyboard extends InputMethodService {
         clauseLengths.addAll(lengths);
         clauseTexts.clear();
         clauseTexts.addAll(texts);
+        clauseOptions=new ArrayList<>(options);
         LinkedHashSet<String> available=new LinkedHashSet<>();
         available.add(texts.get(index));
         available.addAll(options);
@@ -1323,6 +1466,7 @@ public class Keyboard extends InputMethodService {
 
     private void press(int id,int dir,KeyBoundary neighbor) {
         if (ic()==null || grid.shaping) return;
+        stopForgetting();
         if (id<12) {
             String set=Engine.KEYS[mode][id];
             if (set.isEmpty()) {

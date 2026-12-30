@@ -46,6 +46,11 @@ final class UserDictionary {
     private final SharedPreferences store;
     private final List<Word> words = new ArrayList<>();
 
+    /** テスト用のメモリ内インスタンス。 */
+    UserDictionary() {
+        store = null;
+    }
+
     UserDictionary(Context context) {
         store = context.getSharedPreferences("user_dictionary", Context.MODE_PRIVATE);
         try {
@@ -78,6 +83,7 @@ final class UserDictionary {
     }
 
     private void save() {
+        if (store == null) return;
         JSONArray json = new JSONArray();
         for (Word word : words) json.put(new JSONArray().put(word.reading).put(word.text));
         store.edit().putString("words", json.toString()).apply();
