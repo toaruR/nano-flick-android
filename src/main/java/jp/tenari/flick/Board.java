@@ -24,11 +24,13 @@ final class Board extends ViewGroup {
     private final float[] beforeCorner=new float[4],afterCorner=new float[4];
     private final Region[] hits=new Region[21];
     private final int[] colors=new int[21];
+    private final int[] keyIds=new int[21];
     boolean shaping,individual;
     int heightPercent=100;
     int pictureOpacity;
     private final Matrix transform=new Matrix();
     private final float[] dx=new float[21],dy=new float[21],scale=new float[21];
+    KeyBoundary touchNeighbor;
     private float startX,startY;
     private int selected=-1;
     private String prefix;
@@ -239,11 +241,12 @@ final class Board extends ViewGroup {
         reload();
     }
 
-    void add(TextView key,int color) {
+    void add(TextView key,int color,int id) {
         int i=getChildCount();
         paths[i]=new Path();
         hits[i]=new Region();
         colors[i]=color;
+        keyIds[i]=id;
         key.setBackground(null);
         key.setAutoSizeTextTypeUniformWithConfiguration(9,16,1,android.util.TypedValue.COMPLEX_UNIT_SP);
         addView(key);
@@ -390,6 +393,14 @@ final class Board extends ViewGroup {
         return -1;
     }
 
+    boolean usesDefaultLayout() {
+        if (shaping || heightPercent!=100 || !mesh.isDefault()) return false;
+        for (int i=0;i<dx.length;i++) {
+            if (dx[i]!=0 || dy[i]!=0 || scale[i]!=1) return false;
+        }
+        return true;
+    }
+
     @Override public boolean dispatchTouchEvent(MotionEvent e) {
         float x=e.getX(),y=e.getY();
         int action=e.getActionMasked();
@@ -443,10 +454,15 @@ final class Board extends ViewGroup {
         if (action==MotionEvent.ACTION_DOWN) {
             int index=hit(x,y);
             target=index<0 ? null : getChildAt(index);
+            touchNeighbor=index>=0 && usesDefaultLayout()
+                    ? KeyBoundary.neighbor(keyIds[index],x/getWidth(),y/getHeight()) : null;
         }
         if (target!=null) {
             target.dispatchTouchEvent(e);
-            if (action==MotionEvent.ACTION_CANCEL || action==MotionEvent.ACTION_UP) target=null;
+            if (action==MotionEvent.ACTION_CANCEL || action==MotionEvent.ACTION_UP) {
+                target=null;
+                touchNeighbor=null;
+            }
             invalidate();
         }
         return true;

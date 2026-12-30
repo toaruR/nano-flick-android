@@ -45,6 +45,7 @@ public class Keyboard extends InputMethodService {
     private final Map<Integer,TextView> keys = new HashMap<>();
     private List<String> choices = Collections.emptyList();
     private List<String> rawChoices = Collections.emptyList();
+    private List<Learning.Word> corrections = Collections.emptyList();
     private static final int PAGE_SIZE=100;
     private int mode, selected, shift, page;
     private boolean expanded, allLoaded, clauseBusy, nativeClauses;
@@ -100,6 +101,7 @@ public class Keyboard extends InputMethodService {
         symbolsOpen=false;
         choices = Collections.emptyList();
         rawChoices = Collections.emptyList();
+        corrections = Collections.emptyList();
         word = "";
     }
 
@@ -409,8 +411,8 @@ public class Keyboard extends InputMethodService {
         if (id==13) key.setContentDescription("読みを直す");
         if (id==14) key.setContentDescription("絵文字");
         if (id==15) key.setContentDescription("顔文字");
-        grid.add(key,color);
-        key.setOnClickListener(v -> press(id,0));
+        grid.add(key,color,id);
+        key.setOnClickListener(v -> press(id,0,grid.touchNeighbor));
         key.setOnTouchListener(new View.OnTouchListener() {
             float x,y;
             boolean repeated,sliding;
@@ -487,7 +489,7 @@ public class Keyboard extends InputMethodService {
                             if (text!=null && event.getActionMasked()==MotionEvent.ACTION_UP) erase(text);
                         } else if (!sliding && !repeated && event.getActionMasked()==MotionEvent.ACTION_UP) {
                             if (dir==0) key.performClick();
-                            else press(id,dir);
+                            else press(id,dir,grid.touchNeighbor);
                         }
                         key.setText(label(id));
                 }
@@ -732,6 +734,16 @@ public class Keyboard extends InputMethodService {
                 for (Learning.Word prediction:learning.predictions(word,choices.get(0))) {
                     if (shown.add(prediction.text)) addPrediction(prediction,false);
                 }
+                if (!editing && !choiceMade && grid.usesDefaultLayout()) {
+                    Set<String> corrected=new HashSet<>();
+                    for (Learning.Word correction:corrections) {
+                        if (!corrected.add(correction.text)) continue;
+                        String label=shown.contains(correction.text)
+                                ? correction.text+"（"+correction.reading+"）" : correction.text;
+                        addPrediction(correction,true,label);
+                        if (corrected.size()==3) break;
+                    }
+                }
             }
         }
         if (end<choices.size()) chip("続き ›",false,() -> turnPage(page+1));
@@ -762,8 +774,12 @@ public class Keyboard extends InputMethodService {
     }
 
     private void addPrediction(Learning.Word prediction, boolean registered) {
-        TextView completion=candidate(prediction.text,false,false);
-        completion.setOnClickListener(v -> acceptPrediction(prediction,registered));
+        addPrediction(prediction,registered,prediction.text);
+    }
+
+    private void addPrediction(Learning.Word prediction,boolean picked,String label) {
+        TextView completion=candidate(label,false,false);
+        completion.setOnClickListener(v -> acceptPrediction(prediction,picked));
         strip.addView(completion,-2,dp(34));
     }
 
@@ -894,6 +910,8 @@ public class Keyboard extends InputMethodService {
             rawChoices.add(0,preview);
         }
         choices=ranked(word,rawChoices);
+        corrections=privateField || editing || word.length()>Learning.MAX_READING || !grid.usesDefaultLayout()
+                ? Collections.emptyList() : correctionChoices();
         display();
         if (privateField || editing || word.length()>80) return;
         nano.request(context,word,results -> {
@@ -903,6 +921,28 @@ public class Keyboard extends InputMethodService {
             display();
             refresh();
         });
+    }
+
+    private List<Learning.Word> correctionChoices() {
+        List<Learning.Word> result=new ArrayList<>();
+        List<Learning.Word> predictions=new ArrayList<>();
+        for (String reading:engine.alternateReadings()) {
+            List<String> found=engine.lookup(reading);
+            Learning.Word learned=learning.choice(reading);
+            String shown=reading;
+            if (learned!=null) {
+                result.add(learned);
+                shown=learned.text;
+            }
+            if (!found.isEmpty()) {
+                String text=found.get(0);
+                result.add(new Learning.Word(reading,text,text,true,false));
+                if (learned==null) shown=text;
+            }
+            predictions.addAll(learning.predictions(reading,shown));
+        }
+        result.addAll(predictions);
+        return result;
     }
 
     private void compose() {
@@ -1256,6 +1296,10 @@ public class Keyboard extends InputMethodService {
     }
 
     private void press(int id,int dir) {
+        press(id,dir,null);
+    }
+
+    private void press(int id,int dir,KeyBoundary neighbor) {
         if (ic()==null || grid.shaping) return;
         if (id<12) {
             String set=Engine.KEYS[mode][id];
@@ -1282,7 +1326,14 @@ public class Keyboard extends InputMethodService {
                     context=beforeCursor();
                     learning.checkCursor(context);
                 }
-                engine.insert(c);
+                char alternative='\0';
+                if (neighbor!=null && !privateField) {
+                    String near=Engine.KEYS[0][neighbor.key];
+                    if (dir<near.length()) alternative=near.charAt(dir);
+                }
+                if ((alternative>='ぁ' && alternative<='ゖ') || alternative=='ー')
+                    engine.insert(c,alternative,neighbor.weight);
+                else engine.insert(c);
                 compose();
             } else {
                 finishAll();

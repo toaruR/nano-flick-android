@@ -15,6 +15,13 @@ final class Mesh {
         }
     }
 
+    boolean isDefault() {
+        for (int i=0;i<9;i++) {
+            if (p[2*i]!=(i%3)*.5f || p[2*i+1]!=(i/3)*.5f) return false;
+        }
+        return true;
+    }
+
     float at(float x,float y,int axis) {
         return curve(curve(p[axis],p[axis+2],p[axis+4],x),
                 curve(p[axis+6],p[axis+8],p[axis+10],x),

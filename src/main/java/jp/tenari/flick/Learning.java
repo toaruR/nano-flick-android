@@ -161,7 +161,7 @@ final class Learning {
         }
     }
 
-    private Word choice(String reading) {
+    Word choice(String reading) {
         for (int i=words.size()-1;i>=0;i--) {
             Word word=words.get(i);
             if (word.chosen && word.reading.equals(reading)) return word;

@@ -47,13 +47,53 @@ final class Engine {
     }
 
     final StringBuilder reading = new StringBuilder();
+    private final List<Alternate> alternates = new ArrayList<>();
     int cursor;
-    void insert(char c) { reading.insert(cursor++, c); }
-    void delete() { if (cursor > 0) reading.deleteCharAt(--cursor); }
-    void clear() { reading.setLength(0); cursor = 0; }
+
+    private static final class Alternate {
+        final char kana;
+        final float weight;
+
+        Alternate(char kana,float weight) {
+            this.kana=kana;
+            this.weight=weight;
+        }
+    }
+
+    void insert(char c) { insert(c,'\0',0); }
+
+    void insert(char c,char neighbor,float weight) {
+        alternates.add(cursor,weight>0 && neighbor!=c ? new Alternate(neighbor,weight) : null);
+        reading.insert(cursor++,c);
+    }
+
+    void delete() {
+        if (cursor==0) return;
+        reading.deleteCharAt(--cursor);
+        alternates.remove(cursor);
+    }
+
+    void clear() {
+        reading.setLength(0);
+        alternates.clear();
+        cursor=0;
+    }
+
+    List<String> alternateReadings() {
+        List<Integer> positions=new ArrayList<>();
+        for (int i=0;i<alternates.size();i++) if (alternates.get(i)!=null) positions.add(i);
+        positions.sort((a,b) -> Float.compare(alternates.get(b).weight,alternates.get(a).weight));
+        List<String> result=new ArrayList<>();
+        for (int i=0;i<Math.min(3,positions.size());i++) {
+            int at=positions.get(i);
+            StringBuilder alternative=new StringBuilder(reading);
+            alternative.setCharAt(at,alternates.get(at).kana);
+            result.add(alternative.toString());
+        }
+        return result;
+    }
     void modify() {
-        if (cursor == 0) return;
-        reading.setCharAt(cursor-1, modified(reading.charAt(cursor-1),0));
+        modifyBeforeCursor(0);
     }
 
     static char modified(char kana, int direction) {
@@ -71,7 +111,16 @@ final class Engine {
 
     /** 直前のかなに濁点か半濁点を付ける。付かない字はそのまま。 */
     void mark(boolean handakuten) {
-        if (cursor > 0) reading.setCharAt(cursor-1, modified(reading.charAt(cursor-1),handakuten ? 3 : 1));
+        modifyBeforeCursor(handakuten ? 3 : 1);
+    }
+
+    private void modifyBeforeCursor(int direction) {
+        if (cursor==0) return;
+        int at=cursor-1;
+        char before=reading.charAt(at), after=modified(before,direction);
+        if (before==after) return;
+        reading.setCharAt(at,after);
+        alternates.set(at,null);
     }
 
     private final ByteBuffer data;
