@@ -55,28 +55,17 @@ final class SymbolPicker extends LinearLayout {
     private final ListView list;
     private final HorizontalScrollView tabScroll;
     private final LinearLayout tabs;
-    private final TextView delete;
     private final SharedPreferences recentStore;
     private final List<Group> groups=new ArrayList<>();
     private final List<Row> rows=new ArrayList<>();
     private final List<Integer> starts=new ArrayList<>();
     private final List<String> recent=new ArrayList<>();
     private final Consumer<String> choose;
-    private final Runnable erase;
     private boolean emoji, recordRecent, userScrolling;
     private int columns, current=-1;
-    private final Runnable repeat=new Runnable() {
-        @Override public void run() {
-            if (!delete.isPressed() || !isShown()) return;
-            erase.run();
-            delete.postDelayed(this,75);
-        }
-    };
-
-    SymbolPicker(Context context,Consumer<String> choose,Runnable erase,Runnable close) {
+    SymbolPicker(Context context,Consumer<String> choose,Runnable close) {
         super(context);
         this.choose=choose;
-        this.erase=erase;
         recentStore=context.getSharedPreferences("recent_symbols",Context.MODE_PRIVATE);
         setOrientation(VERTICAL);
         list=new ListView(context);
@@ -88,34 +77,15 @@ final class SymbolPicker extends LinearLayout {
         bottom.setGravity(Gravity.CENTER_VERTICAL);
         bottom.setPadding(dp(4),0,dp(4),0);
         addView(bottom,-1,dp(42));
-        TextView back=button("あいう",14);
-        back.setContentDescription("キーボードに戻る");
-        back.setOnClickListener(v -> close.run());
-        bottom.addView(back,dp(56),dp(36));
         tabScroll=new HorizontalScrollView(context);
         tabScroll.setHorizontalScrollBarEnabled(false);
         tabs=new LinearLayout(context);
         tabScroll.addView(tabs);
         bottom.addView(tabScroll,new LayoutParams(0,dp(36),1));
-        delete=button("⌫",17);
-        delete.setContentDescription("削除");
-        delete.setOnClickListener(v -> erase.run());
-        delete.setOnTouchListener((v,event) -> {
-            switch (event.getActionMasked()) {
-                case MotionEvent.ACTION_DOWN:
-                    v.setPressed(true);
-                    erase.run();
-                    v.postDelayed(repeat,400);
-                    break;
-                case MotionEvent.ACTION_UP:
-                case MotionEvent.ACTION_CANCEL:
-                    v.setPressed(false);
-                    v.removeCallbacks(repeat);
-                    break;
-            }
-            return true;
-        });
-        bottom.addView(delete,dp(44),dp(36));
+        TextView back=button("あいう",14);
+        back.setContentDescription("かなに戻る");
+        back.setOnClickListener(v -> close.run());
+        bottom.addView(back,dp(56),dp(36));
         list.setOnScrollListener(new AbsListView.OnScrollListener() {
             @Override public void onScrollStateChanged(AbsListView view,int state) {
                 userScrolling=state!=SCROLL_STATE_IDLE;
@@ -188,8 +158,6 @@ final class SymbolPicker extends LinearLayout {
 
     void close() {
         if (getVisibility()==GONE) return;
-        delete.removeCallbacks(repeat);
-        delete.setPressed(false);
         list.setAdapter(null);
         rows.clear();
         groups.clear();

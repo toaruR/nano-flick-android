@@ -114,6 +114,14 @@ final class Learning {
 
     int generation() { return generation; }
 
+    void forget(UserDictionary.Word entry) {
+        generation++;
+        words.removeIf(word -> word.reading.equals(entry.reading) && word.text.equals(entry.text));
+        links.removeIf(link -> link.next.reading.equals(entry.reading) && link.next.text.equals(entry.text));
+        breakChain();
+        save();
+    }
+
     private static boolean valid(String reading,String text) {
         return !reading.isEmpty() && reading.length()<=MAX_READING && !text.isEmpty();
     }
@@ -219,19 +227,25 @@ final class Learning {
         return loose ? 2 : typed.length()<reading.length() ? 1 : 0;
     }
 
-    List<Word> predictions(String reading,String shown) {
-        List<Word> found=matches(reading);
+    static List<Word> searchPredictions(String reading, String shown,
+            java.util.function.BiFunction<String,Boolean,List<Word>> matches) {
+        List<Word> found=matches.apply(reading,false);
         for (int i=reading.length()-1;i>=0;i--) {
             String mark=reading.substring(i,i+1);
             if (!BOUNDARIES.contains(mark) || onlyPlace(mark,reading)<0) continue;
             int at=onlyPlace(mark,shown);
             if (at<0) continue;
-            List<Word> rest=matches(reading.substring(i+1));
+            List<Word> rest=matches.apply(reading.substring(i+1),true);
             if (rest.isEmpty()) continue;
             for (Word word:rest) found.add(new Word(reading.substring(0,i+1)+word.reading,
                     shown.substring(0,at+1)+word.text,word.plain,false,word.sentence));
             break;
         }
+        return found;
+    }
+
+    List<Word> predictions(String reading,String shown) {
+        List<Word> found=searchPredictions(reading,shown,(typed,tail) -> matches(typed));
         Set<String> seen=new HashSet<>();
         List<Word> result=new ArrayList<>();
         for (boolean sentence:new boolean[]{false,true}) {

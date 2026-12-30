@@ -5,6 +5,19 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class PortTest {
+    @Test public void dictionaryReadingIsNormalizedAndValidated() {
+        UserDictionary.Word word=UserDictionary.Word.create(" ガｯｺｳ ", " 学校 ");
+        assertNotNull(word);
+        assertEquals("がっこう",word.reading);
+        assertEquals("学校",word.text);
+        assertNull(UserDictionary.Word.create("ーと","語"));
+        assertNull(UserDictionary.Word.create("東京","語"));
+        assertNull(UserDictionary.Word.create("とうきょう"," "));
+        assertEquals('ば',Engine.modified('は',1));
+        assertEquals('ぱ',Engine.modified('は',3));
+        assertEquals('っ',Engine.modified('つ',0));
+    }
+
     @Test public void controlsAndSharedEdges() {
         Mesh mesh=new Mesh();
         for (int i=0;i<=10;i++) {

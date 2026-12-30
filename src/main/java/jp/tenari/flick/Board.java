@@ -111,11 +111,17 @@ final class Board extends ViewGroup {
 
     void resetShape() {
         beginChange();
-        mesh.reset();
-        Arrays.fill(dx,0);
-        Arrays.fill(dy,0);
-        Arrays.fill(scale,1);
-        if (!individual) heightPercent=100;
+        if (!individual) {
+            mesh.reset();
+            heightPercent=100;
+        } else if (selected>=0) {
+            dx[selected]=dy[selected]=0;
+            scale[selected]=1;
+        } else {
+            Arrays.fill(dx,0);
+            Arrays.fill(dy,0);
+            Arrays.fill(scale,1);
+        }
         requestLayout();
         endChange(false);
     }

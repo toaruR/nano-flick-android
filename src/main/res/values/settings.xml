@@ -1,0 +1,14 @@
+<resources>
+    <color name="settings_surface">#FAFCFF</color>
+    <color name="settings_card">#EEF3FA</color>
+    <style name="SettingsScreen" parent="SettingsLight">
+        <item name="android:navigationBarColor">#182432</item>
+    </style>
+    <style name="SettingsLight" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/settings_surface</item>
+        <item name="android:statusBarColor">@color/settings_surface</item>
+        <item name="android:navigationBarColor">@color/settings_surface</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:colorAccent">#145997</item>
+    </style>
+</resources>

@@ -53,24 +53,25 @@ final class Engine {
     void clear() { reading.setLength(0); cursor = 0; }
     void modify() {
         if (cursor == 0) return;
+        reading.setCharAt(cursor-1, modified(reading.charAt(cursor-1),0));
+    }
+
+    static char modified(char kana, int direction) {
+        if (direction != 0 && direction != 1 && direction != 3) return kana;
         for (String cycle : CYCLES) {
-            int i = cycle.indexOf(reading.charAt(cursor-1));
-            if (i >= 0) {
-                reading.setCharAt(cursor-1, cycle.charAt((i+1)%cycle.length()));
-                return;
-            }
+            int i = cycle.indexOf(kana);
+            if (i < 0) continue;
+            if (direction == 0) return cycle.charAt((i+1)%cycle.length());
+            String marked = direction == 3 ? "ぱぴぷぺぽ" : "ゔがぎぐげござじずぜぞだぢづでどばびぶべぼ";
+            for (char c : cycle.toCharArray()) if (marked.indexOf(c) >= 0) return c;
+            break;
         }
+        return kana;
     }
 
     /** 直前のかなに濁点か半濁点を付ける。付かない字はそのまま。 */
     void mark(boolean handakuten) {
-        if (cursor == 0) return;
-        String marked = handakuten ? "ぱぴぷぺぽ" : "ゔがぎぐげござじずぜぞだぢづでどばびぶべぼ";
-        for (String cycle : CYCLES) {
-            if (cycle.indexOf(reading.charAt(cursor-1)) < 0) continue;
-            for (char c : cycle.toCharArray()) if (marked.indexOf(c) >= 0) reading.setCharAt(cursor-1,c);
-            return;
-        }
+        if (cursor > 0) reading.setCharAt(cursor-1, modified(reading.charAt(cursor-1),handakuten ? 3 : 1));
     }
 
     private final ByteBuffer data;

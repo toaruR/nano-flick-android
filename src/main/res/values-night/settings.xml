@@ -1,0 +1,10 @@
+<resources>
+    <color name="settings_surface">#10151C</color>
+    <color name="settings_card">#202A36</color>
+    <style name="SettingsScreen" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/settings_surface</item>
+        <item name="android:statusBarColor">@color/settings_surface</item>
+        <item name="android:navigationBarColor">@color/settings_surface</item>
+        <item name="android:colorAccent">#95C9FF</item>
+    </style>
+</resources>
