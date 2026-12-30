@@ -31,7 +31,59 @@ final class KeyBoundary {
         return best==null || weight>best.weight ? new KeyBoundary(key,weight) : best;
     }
 
-    private static boolean kanaKey(int key) {
+    static boolean kanaKey(int key) {
         return key>=0 && key<11 && !Engine.KEYS[0][key].isEmpty();
+    }
+
+    /** 描画済みの輪郭を、変形後のキー幅と高さを単位にして持つ。 */
+    static final class Outline {
+        final int key;
+        private final float width,height;
+        private final float[] points;
+
+        Outline(int key,float width,float height,float[] approximation) {
+            this.key=key;
+            this.width=width;
+            this.height=height;
+            points=new float[approximation.length/3*2];
+            for (int at=0;at<points.length;at+=2) {
+                int source=at/2*3;
+                points[at]=approximation[source+1]/width;
+                points[at+1]=approximation[source+2]/height;
+            }
+        }
+
+        float distance(float x,float y) {
+            x/=width;
+            y/=height;
+            float best=Float.POSITIVE_INFINITY;
+            int last=points.length-2;
+            for (int at=0;at<points.length;at+=2) {
+                float ax=points[last], ay=points[last+1];
+                float dx=points[at]-ax, dy=points[at+1]-ay;
+                float length=dx*dx+dy*dy;
+                if (length>0) {
+                    float t=Math.max(0,Math.min(1,((x-ax)*dx+(y-ay)*dy)/length));
+                    float ex=x-(ax+t*dx), ey=y-(ay+t*dy);
+                    best=Math.min(best,ex*ex+ey*ey);
+                }
+                last=at;
+            }
+            return (float)Math.sqrt(best);
+        }
+    }
+
+    static KeyBoundary neighbor(Outline pressed,Outline[] outlines,float x,float y) {
+        if (pressed==null) return null;
+        float distance=pressed.distance(x,y);
+        if (distance>=MARGIN) return null;
+        KeyBoundary best=null;
+        for (Outline neighbor:outlines) {
+            if (neighbor==null || neighbor==pressed) continue;
+            // 隙間や重なりがあっても、双方の輪郭に近い位置だけを曖昧とする。
+            float relativeDistance=Math.max(distance,neighbor.distance(x,y));
+            best=closer(best,neighbor.key,relativeDistance);
+        }
+        return best;
     }
 }

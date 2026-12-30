@@ -734,7 +734,7 @@ public class Keyboard extends InputMethodService {
                 for (Learning.Word prediction:learning.predictions(word,choices.get(0))) {
                     if (shown.add(prediction.text)) addPrediction(prediction,false);
                 }
-                if (!editing && !choiceMade && grid.usesDefaultLayout()) {
+                if (!editing && !choiceMade) {
                     Set<String> corrected=new HashSet<>();
                     for (Learning.Word correction:corrections) {
                         if (!corrected.add(correction.text)) continue;
@@ -910,7 +910,7 @@ public class Keyboard extends InputMethodService {
             rawChoices.add(0,preview);
         }
         choices=ranked(word,rawChoices);
-        corrections=privateField || editing || word.length()>Learning.MAX_READING || !grid.usesDefaultLayout()
+        corrections=privateField || editing || word.length()>Learning.MAX_READING
                 ? Collections.emptyList() : correctionChoices();
         display();
         if (privateField || editing || word.length()>80) return;

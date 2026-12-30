@@ -23,6 +23,7 @@ final class Board extends ViewGroup {
     private final float[] outlineX=new float[OUTLINE_POINTS],outlineY=new float[OUTLINE_POINTS];
     private final float[] beforeCorner=new float[4],afterCorner=new float[4];
     private final Region[] hits=new Region[21];
+    private final KeyBoundary.Outline[] touchOutlines=new KeyBoundary.Outline[21];
     private final int[] colors=new int[21];
     private final int[] keyIds=new int[21];
     boolean shaping,individual;
@@ -258,6 +259,7 @@ final class Board extends ViewGroup {
 
     @Override protected void onLayout(boolean changed,int l,int t,int r,int b) {
         clip.set(0,0,getWidth(),getHeight());
+        boolean defaultLayout=usesDefaultLayout();
         int index=0;
         for (int row=0;row<4;row++) {
             for (int col=0;col<10;) {
@@ -281,6 +283,14 @@ final class Board extends ViewGroup {
                 transform.postTranslate(tx-cx,ty-cy);
                 path.transform(transform);
                 hits[index].setPath(path,clip);
+                touchOutlines[index]=null;
+                if (!defaultLayout && KeyBoundary.kanaKey(keyIds[index]) && !hits[index].isEmpty()) {
+                    float keyWidth=scaledMidpointSpan(1,3,scale[index]);
+                    float keyHeight=scaledMidpointSpan(0,2,scale[index]);
+                    if (keyWidth>0 && keyHeight>0)
+                        touchOutlines[index]=new KeyBoundary.Outline(keyIds[index],keyWidth,keyHeight,
+                                path.approximate(.5f));
+                }
                 cx=tx;
                 cy=ty;
                 int w=Math.max(1,px((col+step)/10f,y+.125f)-px(col/10f,y+.125f));
@@ -299,6 +309,11 @@ final class Board extends ViewGroup {
 
     private int px(float x,float y) { return Math.round(mesh.at(x,y,0)*getWidth()); }
     private int py(float x,float y) { return Math.round(mesh.at(x,y,1)*getHeight()); }
+
+    private float scaledMidpointSpan(int side,int opposite,float size) {
+        int a=side*EDGE_SAMPLES+EDGE_SAMPLES/2,b=opposite*EDGE_SAMPLES+EDGE_SAMPLES/2;
+        return size*(float)Math.hypot(outlineX[a]-outlineX[b],outlineY[a]-outlineY[b]);
+    }
 
     private void sample(int index,float x,float y) {
         outlineX[index]=mesh.at(x,y,0)*getWidth();
@@ -393,8 +408,8 @@ final class Board extends ViewGroup {
         return -1;
     }
 
-    boolean usesDefaultLayout() {
-        if (shaping || heightPercent!=100 || !mesh.isDefault()) return false;
+    private boolean usesDefaultLayout() {
+        if (heightPercent!=100 || !mesh.isDefault()) return false;
         for (int i=0;i<dx.length;i++) {
             if (dx[i]!=0 || dy[i]!=0 || scale[i]!=1) return false;
         }
@@ -454,8 +469,12 @@ final class Board extends ViewGroup {
         if (action==MotionEvent.ACTION_DOWN) {
             int index=hit(x,y);
             target=index<0 ? null : getChildAt(index);
-            touchNeighbor=index>=0 && usesDefaultLayout()
-                    ? KeyBoundary.neighbor(keyIds[index],x/getWidth(),y/getHeight()) : null;
+            touchNeighbor=null;
+            if (index>=0) {
+                touchNeighbor=usesDefaultLayout()
+                        ? KeyBoundary.neighbor(keyIds[index],x/getWidth(),y/getHeight())
+                        : KeyBoundary.neighbor(touchOutlines[index],touchOutlines,x,y);
+            }
         }
         if (target!=null) {
             target.dispatchTouchEvent(e);

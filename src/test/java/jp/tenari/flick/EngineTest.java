@@ -52,6 +52,49 @@ public class EngineTest {
         assertTrue(e.alternateReadings().isEmpty());
     }
 
+    @Test public void skewedOutlinesUseTheVisibleBoundary() {
+        KeyBoundary.Outline left=new KeyBoundary.Outline(4,100,102,new float[]{
+                0,0,10, .25f,100,10, .5f,120,110, .75f,20,110, 1,0,10
+        });
+        KeyBoundary.Outline right=new KeyBoundary.Outline(5,100,102,new float[]{
+                0,100,10, .25f,200,10, .5f,220,110, .75f,120,110, 1,100,10
+        });
+        KeyBoundary.Outline[] outlines={left,right};
+        assertEquals(5,KeyBoundary.neighbor(left,outlines,105,60).key);
+        assertNull(KeyBoundary.neighbor(left,outlines,55,60));
+        assertNull(KeyBoundary.neighbor(left,outlines,100,105));
+    }
+
+    @Test public void transformedWeightsFollowTheActualKeySize() {
+        KeyBoundary.Outline left=rectangle(4,0,0,100,80);
+        KeyBoundary.Outline right=rectangle(5,100,0,200,80);
+        KeyBoundary.Outline wideLeft=rectangle(4,0,0,200,160);
+        KeyBoundary.Outline wideRight=rectangle(5,200,0,400,160);
+        KeyBoundary small=KeyBoundary.neighbor(left,new KeyBoundary.Outline[]{left,right},94,40);
+        KeyBoundary large=KeyBoundary.neighbor(wideLeft,new KeyBoundary.Outline[]{wideLeft,wideRight},188,80);
+        assertEquals(.175f,small.weight,.0001f);
+        assertEquals(small.weight,large.weight,.0001f);
+    }
+
+    @Test public void individuallyMovedKeysRequireProximityToBothOutlines() {
+        KeyBoundary.Outline pressed=rectangle(4,0,0,100,80);
+        KeyBoundary.Outline acrossGap=rectangle(7,104,2,174,78);
+        assertEquals(7,KeyBoundary.neighbor(pressed,new KeyBoundary.Outline[]{pressed,acrossGap},96,40).key);
+        assertNull(KeyBoundary.neighbor(pressed,new KeyBoundary.Outline[]{pressed,acrossGap},94,40));
+
+        KeyBoundary.Outline slightOverlap=rectangle(7,96,2,146,78);
+        assertEquals(7,KeyBoundary.neighbor(pressed,new KeyBoundary.Outline[]{pressed,slightOverlap},98,40).key);
+        assertEquals(4,KeyBoundary.neighbor(slightOverlap,new KeyBoundary.Outline[]{pressed,slightOverlap},98,40).key);
+        KeyBoundary.Outline deepOverlap=rectangle(7,60,2,140,78);
+        assertNull(KeyBoundary.neighbor(pressed,new KeyBoundary.Outline[]{pressed,deepOverlap},98,40));
+    }
+
+    private static KeyBoundary.Outline rectangle(int key,float left,float top,float right,float bottom) {
+        return new KeyBoundary.Outline(key,right-left,bottom-top,new float[]{
+                0,left,top, .25f,right,top, .5f,right,bottom, .75f,left,bottom, 1,left,top
+        });
+    }
+
     @Test public void alternateReadingsAreLimitedToThree() {
         for (int i=1;i<=4;i++) e.insert('あ','か',i*.05f);
         assertEquals(Arrays.asList("あああか","ああかあ","あかああ"),e.alternateReadings());
