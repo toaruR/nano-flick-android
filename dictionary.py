@@ -40,6 +40,8 @@ for reading, faces in rows('lookup/kaomoji'):
         add('#faces', face)
         if face:
             add('#face.' + reading, face)
+for typed, reading, text, flag in rows('lookup/corrections'):
+    add('#reading.' + typed, '\x1f'.join((reading, text, flag)))
 
 # Big-endian offsets followed by UTF-8 records sorted by reading.
 (out / 'words.dict').unlink(missing_ok=True)

@@ -2,9 +2,12 @@ package jp.tenari.flick;
 
 import android.app.*;
 import android.content.*;
+import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
+import android.os.Build;
 import android.os.Bundle;
 import android.provider.Settings;
 
@@ -43,6 +46,7 @@ public class Setup extends Activity {
         setContentView(scroll);
         group=list;
         title("テナリフリック",30);
+        showVersion();
         section("使い方");
         button("1　キーボードを有効にする",() ->
             startActivity(new Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)));
@@ -95,6 +99,15 @@ public class Setup extends Activity {
                 Toast.makeText(this,"学習を消しました",Toast.LENGTH_SHORT).show();
             }).show());
         button("辞書とライセンス",this::licenses);
+    }
+
+    private void showVersion() {
+        try {
+            PackageInfo info=getPackageManager().getPackageInfo(getPackageName(),0);
+            long code=Build.VERSION.SDK_INT>=28 ? info.getLongVersionCode() : info.versionCode;
+            title("バージョン "+info.versionName+"（ビルド "+code+"）",14);
+        } catch (PackageManager.NameNotFoundException ignored) {
+        }
     }
 
     private void section(String name) {

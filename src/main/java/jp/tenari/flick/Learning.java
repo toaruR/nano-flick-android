@@ -10,7 +10,7 @@ final class Learning {
     static final int MAX_READING=24;
     private static final String MARKS="、。！？…\n";
     private static final String BOUNDARIES="はがをにへとでものやか「」 　"+MARKS;
-    private static final Set<String> PARTICLES=new HashSet<>(Arrays.asList(
+    static final Set<String> PARTICLES=new HashSet<>(Arrays.asList(
             "は","が","を","に","へ","と","で","も","の","や","から","まで","より"));
 
     static final class Word {

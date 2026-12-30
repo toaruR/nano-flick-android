@@ -46,6 +46,7 @@ public class Keyboard extends InputMethodService {
     private List<String> choices = Collections.emptyList();
     private List<String> rawChoices = Collections.emptyList();
     private List<Learning.Word> corrections = Collections.emptyList();
+    private Map<String,Learning.Word> readingCorrections = Collections.emptyMap();
     private static final int PAGE_SIZE=100;
     private int mode, selected, shift, page;
     private boolean expanded, allLoaded, clauseBusy, nativeClauses;
@@ -102,6 +103,7 @@ public class Keyboard extends InputMethodService {
         choices = Collections.emptyList();
         rawChoices = Collections.emptyList();
         corrections = Collections.emptyList();
+        readingCorrections = Collections.emptyMap();
         word = "";
     }
 
@@ -689,15 +691,20 @@ public class Keyboard extends InputMethodService {
 
     private void toggleCandidates() {
         expanded=!expanded;
-        if (expanded && !allLoaded && !clauseBusy && clauseIndex<0 && !privateField && word.length()<=80) {
+        if (expanded && !allLoaded && !clauseBusy && clauseIndex<0 && !privateField && word.length()<=80 &&
+                !readingCorrections.containsKey(choices.get(selected))) {
             allLoaded=true;
             nano.allOptions(context,word,choices.get(selected),results -> {
                 String current=choices.get(selected);
                 List<String> combined=new ArrayList<>(rawChoices);
-                for (String text:results) if (!text.isEmpty() && !combined.contains(text)) combined.add(text);
+                for (String text:results) {
+                    if (!text.isEmpty() && !combined.contains(text) && !readingCorrections.containsKey(text))
+                        combined.add(text);
+                }
                 rawChoices=combined;
-                choices=ranked(word,combined);
+                setConversionChoices();
                 selected=Math.max(0,choices.indexOf(current));
+                page=selected/PAGE_SIZE;
                 refresh();
             });
         }
@@ -909,7 +916,7 @@ public class Keyboard extends InputMethodService {
             rawChoices.remove(preview);
             rawChoices.add(0,preview);
         }
-        choices=ranked(word,rawChoices);
+        setConversionChoices();
         corrections=privateField || editing || word.length()>Learning.MAX_READING
                 ? Collections.emptyList() : correctionChoices();
         display();
@@ -917,10 +924,19 @@ public class Keyboard extends InputMethodService {
         nano.request(context,word,results -> {
             if (ic()==null || !active() || choiceMade || editing) return;
             rawChoices=Engine.merge(word,Collections.emptyMap(),results,rawChoices);
-            choices=ranked(word,rawChoices);
+            setConversionChoices();
             display();
             refresh();
         });
+    }
+
+    private void setConversionChoices() {
+        choices=ranked(word,rawChoices);
+        readingCorrections=Collections.emptyMap();
+        if (privateField || editing || word.length()>80) return;
+        ReadingCorrections found=ReadingCorrections.find(engine,word,choices.get(0));
+        int afterRegistered=Math.min(choices.size(),userDictionary.predictionPosition(word,choices));
+        readingCorrections=found.addTo(choices,afterRegistered);
     }
 
     private List<Learning.Word> correctionChoices() {
@@ -1088,7 +1104,11 @@ public class Keyboard extends InputMethodService {
         if (!active()) return;
         if (clauseIndex<0) {
             String value=editing ? engine.reading.toString() : choices.get(selected);
-            if (ic().commitText(value,1)) record(word,value,rawChoices.get(0),picked,Collections.emptyList());
+            Learning.Word corrected=editing ? null : readingCorrections.get(value);
+            if (ic().commitText(value,1)) {
+                if (corrected==null) record(word,value,rawChoices.get(0),picked,Collections.emptyList());
+                else record(corrected.reading,value,corrected.plain,picked,Collections.emptyList());
+            }
             reset();
             refresh();
             return;
@@ -1181,7 +1201,8 @@ public class Keyboard extends InputMethodService {
         if (clauseBusy || clauseActions.isEmpty()) return;
         ClauseAction action=clauseActions.remove();
         String reading=engine.reading.toString();
-        String shown=choices.get(selected);
+        String current=choices.get(selected);
+        String shown=readingCorrections.containsKey(current) ? choices.get(0) : current;
         if (privateField || reading.length()>80 || (clauseIndex>=0 && !nativeClauses)) {
             editDictionaryClauses(action,reading,shown);
             return;
@@ -1264,6 +1285,7 @@ public class Keyboard extends InputMethodService {
         int start=clauseStart(lengths,index);
         word=engine.reading.substring(start,start+lengths.get(index));
         clauseIndex=index;
+        readingCorrections=Collections.emptyMap();
         clauseLengths.clear();
         clauseLengths.addAll(lengths);
         clauseTexts.clear();

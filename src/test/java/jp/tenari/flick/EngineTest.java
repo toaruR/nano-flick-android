@@ -132,6 +132,45 @@ public class EngineTest {
         assertTrue(e.lookup("unknown").isEmpty());
     }
 
+    @Test public void bundledReadingCorrectionsKeepTheOriginalFirstCandidate() {
+        ReadingCorrections found=ReadingCorrections.find(e,"がつこう","月光");
+        List<String> choices=new ArrayList<>(Arrays.asList("月光","がつこう","ガツコウ"));
+        Map<String,Learning.Word> added=found.addTo(choices,1);
+        assertEquals(Arrays.asList("月光","学校","がつこう","ガツコウ"),choices);
+        assertEquals("がっこう",added.get("学校").reading);
+        assertFalse(e.lookup("がつこう").contains("学校"));
+        assertTrue(ReadingCorrections.find(e,"てんふら","てんふら").likely.stream()
+                .anyMatch(w -> w.text.equals("天ぷら") && w.reading.equals("てんぷら")));
+        assertTrue(ReadingCorrections.find(e,"こんにちわ","こんにちわ").likely.stream()
+                .anyMatch(w -> w.text.equals("こんにちは") && w.reading.equals("こんにちは")));
+    }
+
+    @Test public void normalReadingsKeepTheirConversionsAheadOfCorrections() {
+        ReadingCorrections found=ReadingCorrections.find(e,"きよう","器用");
+        List<String> choices=new ArrayList<>(Arrays.asList("器用","起用","きよう"));
+        assertTrue(found.likely.isEmpty());
+        Map<String,Learning.Word> added=found.addTo(choices,1);
+        assertEquals(Arrays.asList("器用","起用","きよう","今日"),choices.subList(0,4));
+        assertEquals("きょう",added.get("今日").reading);
+        assertTrue(ReadingCorrections.find(e,"これはきよう","これは器用").likely.isEmpty());
+
+        List<String> converted=new ArrayList<>(Arrays.asList("月光","学校","がつこう"));
+        added=ReadingCorrections.find(e,"がつこう","月光").addTo(converted,1);
+        assertEquals(Arrays.asList("月光","学校","がつこう"),converted);
+        assertTrue(added.isEmpty());
+    }
+
+    @Test public void readingCorrectionsKeepParticlesAndTheBeginningOfTheSentence() {
+        List<Learning.Word> found=ReadingCorrections.find(e,"がつこうに","月光に").likely;
+        assertEquals("学校に",found.get(0).text);
+        assertEquals("がっこうに",found.get(0).reading);
+        found=ReadingCorrections.find(e,"これはがつこうから","これは月光から").likely;
+        assertEquals("これは学校から",found.get(0).text);
+        assertEquals("これはがっこうから",found.get(0).reading);
+        assertTrue(ReadingCorrections.find(e,"がっこう","学校").likely.isEmpty());
+        assertTrue(ReadingCorrections.find(e,"","").likely.isEmpty());
+    }
+
     @Test public void panelsHaveSeparateEmojiAndFaceCategories() {
         assertTrue(e.lookup("#emoji.0").contains("😀"));
         assertTrue(e.lookup("#emoji.9").contains("🏁"));
