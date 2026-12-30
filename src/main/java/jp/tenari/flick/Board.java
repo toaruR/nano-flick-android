@@ -9,12 +9,18 @@ import java.util.Arrays;
 
 final class Board extends ViewGroup {
     static final int SLOT_COUNT=3;
+    private static final int EDGE_SAMPLES=8;
+    private static final int OUTLINE_POINTS=4*EDGE_SAMPLES;
+    private static final int CORNER_TRIM_DP=8;
+    private static final int SHARP_CORNER_TRIM_DP=20;
     final Mesh mesh=new Mesh();
     private final SharedPreferences prefs;
     private final Region clip=new Region();
     private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
     private final float dp;
     private final Path[] paths=new Path[21];
+    private final float[] outlineX=new float[OUTLINE_POINTS],outlineY=new float[OUTLINE_POINTS];
+    private final float[] beforeCorner=new float[4],afterCorner=new float[4];
     private final Region[] hits=new Region[21];
     private final int[] colors=new int[21];
     boolean shaping,individual;
@@ -273,14 +279,15 @@ final class Board extends ViewGroup {
                 int step=row==2 && col>=8 ? 1 : 2;
                 float y=row*.25f;
                 Path path=paths[index];
-                path.rewind();
                 float left=col/10f,right=(col+step)/10f;
-                point(path,left,y,true);
-                for (int j=1;j<=8;j++) point(path,left+step*j/80f,y,false);
-                for (int j=1;j<=8;j++) point(path,right,y+j/32f,false);
-                for (int j=1;j<=8;j++) point(path,right-step*j/80f,y+.25f,false);
-                for (int j=1;j<=8;j++) point(path,left,y+.25f-j/32f,false);
-                path.close();
+                for (int j=0;j<EDGE_SAMPLES;j++) {
+                    float across=step*j/(10f*EDGE_SAMPLES),down=j/(4f*EDGE_SAMPLES);
+                    sample(j,left+across,y);
+                    sample(EDGE_SAMPLES+j,right,y+down);
+                    sample(2*EDGE_SAMPLES+j,right-across,y+.25f);
+                    sample(3*EDGE_SAMPLES+j,left,y+.25f-down);
+                }
+                traceOutline(path,dp/scale[index]);
                 float x=(col+step*.5f)/10;
                 int cx=px(x,y+.125f),cy=py(x,y+.125f);
                 int tx=Math.max(0,Math.min(getWidth(),cx+Math.round(dx[index]*getWidth())));
@@ -307,8 +314,66 @@ final class Board extends ViewGroup {
 
     private int px(float x,float y) { return Math.round(mesh.at(x,y,0)*getWidth()); }
     private int py(float x,float y) { return Math.round(mesh.at(x,y,1)*getHeight()); }
-    private void point(Path p,float x,float y,boolean start) {
-        if (start) p.moveTo(px(x,y),py(x,y)); else p.lineTo(px(x,y),py(x,y));
+
+    private void sample(int index,float x,float y) {
+        outlineX[index]=mesh.at(x,y,0)*getWidth();
+        outlineY[index]=mesh.at(x,y,1)*getHeight();
+    }
+
+    /** 時計回りの輪郭で、鋭い凸角ほど辺に沿って長く丸める。 */
+    static float cornerTrimDp(double previousX,double previousY,double nextX,double nextY) {
+        double cross=previousX*nextY-previousY*nextX;
+        double dot=previousX*nextX+previousY*nextY;
+        if (cross==0) return 0;
+        if (cross>0 || dot<=0) return CORNER_TRIM_DP;
+        double angle=Math.toDegrees(Math.atan2(-cross,dot));
+        double strength=Math.min(1,(90-angle)/50);
+        return (float)(CORNER_TRIM_DP+(SHARP_CORNER_TRIM_DP-CORNER_TRIM_DP)*strength);
+    }
+
+    private void traceOutline(Path path,float pixelsPerDp) {
+        for (int corner=0;corner<4;corner++) {
+            int i=corner*EDGE_SAMPLES;
+            int previous=(i+OUTLINE_POINTS-1)%OUTLINE_POINTS,next=i+1;
+            float trim=pixelsPerDp*cornerTrimDp(outlineX[previous]-outlineX[i],outlineY[previous]-outlineY[i],
+                    outlineX[next]-outlineX[i],outlineY[next]-outlineY[i]);
+            beforeCorner[corner]=trim>0 ? trimAlong(i,-1,trim) : 0;
+            afterCorner[corner]=trim>0 ? trimAlong(i,1,trim) : 0;
+        }
+        path.rewind();
+        for (int corner=0;corner<4;corner++) {
+            int i=corner*EDGE_SAMPLES;
+            float entry=i-beforeCorner[corner],exit=i+afterCorner[corner];
+            float x=outlineAt(outlineX,entry),y=outlineAt(outlineY,entry);
+            if (corner==0) path.moveTo(x,y); else path.lineTo(x,y);
+            if (exit>i) {
+                float endX=outlineAt(outlineX,exit),endY=outlineAt(outlineY,exit);
+                path.cubicTo((x+outlineX[i])*.5f,(y+outlineY[i])*.5f,
+                        (endX+outlineX[i])*.5f,(endY+outlineY[i])*.5f,endX,endY);
+            }
+            float edgeEnd=i+EDGE_SAMPLES-beforeCorner[(corner+1)%4];
+            for (int j=(int)exit+1;j<edgeEnd;j++) path.lineTo(outlineX[j],outlineY[j]);
+        }
+        path.close();
+    }
+
+    /** 曲がった辺に沿って進み、隣の角の丸みと重ならない位置で止める。 */
+    private float trimAlong(int corner,int direction,float remaining) {
+        int previous=corner;
+        for (int step=1;step<=EDGE_SAMPLES/2;step++) {
+            int next=(corner+direction*step+OUTLINE_POINTS)%OUTLINE_POINTS;
+            float length=(float)Math.hypot(outlineX[next]-outlineX[previous],outlineY[next]-outlineY[previous]);
+            if (length>0 && remaining<=length) return step-1+remaining/length;
+            remaining-=length;
+            previous=next;
+        }
+        return EDGE_SAMPLES/2;
+    }
+
+    private static float outlineAt(float[] points,float index) {
+        int low=(int)Math.floor(index);
+        int wrapped=(low+OUTLINE_POINTS)%OUTLINE_POINTS;
+        return points[wrapped]+(index-low)*(points[(wrapped+1)%OUTLINE_POINTS]-points[wrapped]);
     }
 
     @Override protected void dispatchDraw(Canvas c) {

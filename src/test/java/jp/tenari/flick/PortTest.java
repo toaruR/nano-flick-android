@@ -35,6 +35,47 @@ public class PortTest {
         assertEquals(.5f,mesh.at(.5f,.5f,0),.00001f);
     }
 
+    @Test public void roundsEveryCornerAndUsesMoreTrimOnSharperCorners() {
+        assertEquals(20,cornerTrim(30),.0001);
+        assertEquals(20,cornerTrim(40),.0001);
+        assertEquals(19.52,cornerTrim(42),.0001);
+        assertEquals(14,cornerTrim(65),.0001);
+        assertEquals(8,cornerTrim(90),.0001);
+        assertEquals(8,cornerTrim(120),.0001);
+        assertEquals(8,Board.cornerTrimDp(1,0,1,.1),.0001);
+        assertEquals(0,Board.cornerTrimDp(0,0,1,-1),.0001);
+        assertEquals(0,Board.cornerTrimDp(1,0,-1,0),.0001);
+    }
+
+    private static float cornerTrim(double degrees) {
+        double angle=Math.toRadians(degrees);
+        return Board.cornerTrimDp(1,0,Math.cos(angle),-Math.sin(angle));
+    }
+
+    @Test public void warpedCornersCanMoveFurtherInwardWithoutCollapsing() {
+        float[] warped={
+                .225f,.142f, .516f,.117f, .793f,.223f,
+                .184f,.412f, .511f,.460f, .797f,.486f,
+                .221f,.703f, .481f,.806f, .749f,.765f
+        };
+        for (int corner : new int[]{0,2,6,8}) {
+            Mesh mesh=new Mesh();
+            System.arraycopy(warped,0,mesh.p,0,warped.length);
+            int index=2*corner;
+            float x=warped[index]+(corner%3==0 ? .025f : -.025f);
+            float y=warped[index+1]+(corner<3 ? .025f : -.025f);
+            mesh.move(corner,x,y);
+            assertEquals(x,mesh.p[index],.00001f);
+            assertEquals(y,mesh.p[index+1],.00001f);
+
+            float squeeze=corner==6 ? .035f : .10f;
+            mesh.move(corner,warped[index]+(corner%3==0 ? squeeze : -squeeze),
+                    warped[index+1]+(corner<3 ? squeeze : -squeeze));
+            assertEquals(x,mesh.p[index],.00001f);
+            assertEquals(y,mesh.p[index+1],.00001f);
+        }
+    }
+
     @Test public void learnedThenModelThenRemainingDictionary() {
         List<String> dict=Arrays.asList("橋","はし","箸");
         String[] ai={"箸","端","橋"};

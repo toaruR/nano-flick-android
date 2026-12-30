@@ -2,6 +2,8 @@ package jp.tenari.flick;
 
 // Normalized 3 x 3 control grid. The four patches share their boundary lines.
 final class Mesh {
+    private static final float MIN_CONTROL_SPAN=.18f;
+    private static final float MIN_CONTROL_CROSS=.045f;
     final float[] p=new float[18];
 
     Mesh() { reset(); }
@@ -32,12 +34,12 @@ final class Mesh {
         for (int i=0;i<6;i++) {
             if (i%3==2) continue;
             int a=i*2,b=a+2,c=a+8,d=a+6;
-            if (p[b]-p[a]<.21f || p[c]-p[d]<.21f ||
-                p[d+1]-p[a+1]<.21f || p[c+1]-p[b+1]<.21f ||
-                cross(a,b,c)<.07f || cross(b,c,d)<.07f ||
-                cross(c,d,a)<.07f || cross(d,a,b)<.07f) return false;
+            if (p[b]-p[a]<MIN_CONTROL_SPAN || p[c]-p[d]<MIN_CONTROL_SPAN ||
+                p[d+1]-p[a+1]<MIN_CONTROL_SPAN || p[c+1]-p[b+1]<MIN_CONTROL_SPAN ||
+                cross(a,b,c)<MIN_CONTROL_CROSS || cross(b,c,d)<MIN_CONTROL_CROSS ||
+                cross(c,d,a)<MIN_CONTROL_CROSS || cross(d,a,b)<MIN_CONTROL_CROSS) return false;
         }
-        // Reject local folds introduced by the curved interpolation.
+        // Check that the interpolated surface stays unfolded and retains local width, height, and area.
         for (int j=0;j<=16;j++) for (int i=0;i<=20;i++) {
             float x=i/20f,y=j/16f;
             float dx=i==20 ? -.001f : .001f, dy=j==16 ? -.001f : .001f;
