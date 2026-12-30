@@ -5,6 +5,29 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class LearningForgetTest {
+    @Test public void learnedCorrectionInTheMiddleKeepsItsSource() {
+        Learning learning=new Learning();
+        String reading="こどもをたつこする", converted="子供を立つ子する", corrected="子供を抱っこする";
+        String[] clauses={"3","子供","1","を","2","立つ","1","子","2","する"};
+        assertTrue(learning.clauseCorrectionMatches(reading).isEmpty());
+        learning.commit("だっこ","抱っこ","抱っこ",true,false,Collections.emptyList());
+
+        ReadingCorrections found=ReadingCorrections.inClauses(
+                learning.clauseCorrectionMatches(reading),reading,converted,clauses);
+        List<String> choices=new ArrayList<>(Collections.singletonList(converted));
+        Learning.Word candidate=found.addTo(choices,1).get(corrected);
+        assertEquals(Arrays.asList(converted,corrected),choices);
+        assertEquals("こどもをだっこする",candidate.reading);
+        assertTrue(learning.clauseCorrectionMatches("こどもをだっこする").isEmpty());
+        assertTrue(learning.clauseCorrectionMatches("こどもをたづこする").isEmpty());
+
+        LearnedCandidate learned=learning.learnedWord(corrected,candidate);
+        assertNotNull(learned);
+        assertEquals(Collections.singletonList("抱っこ"),learned.words());
+        learning.forget(learned);
+        assertTrue(learning.clauseCorrectionMatches(reading).isEmpty());
+    }
+
     @Test public void chosenWordCanBeForgotten() {
         Learning learning = new Learning();
         List<String> raw = Arrays.asList("日本", "二本", "にほん", "ニホン");

@@ -125,15 +125,16 @@ final class Nano {
         });
     }
 
-    void splitForLearning(String context,String reading,String text,Consumer<String[]> receive) {
+    void splitClauses(String context,String reading,String text,boolean composing,Consumer<String[]> receive) {
+        int id=generation;
         worker.execute(() -> {
-            if (handle==0) return;
+            if (handle==0 || composing && id!=generation) return;
             long temporary=openClauses(handle,context.getBytes(UTF_8),reading.getBytes(UTF_8),text.getBytes(UTF_8));
             previous=null;
             if (temporary==0) return;
             try {
                 String[] parts=decode(segments(handle,temporary,0,0));
-                main.post(() -> receive.accept(parts));
+                main.post(() -> { if (!composing || id==generation) receive.accept(parts); });
             } finally {
                 freeClauses(temporary);
             }

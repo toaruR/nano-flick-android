@@ -171,6 +171,20 @@ public class EngineTest {
         assertTrue(ReadingCorrections.find(e,"","").likely.isEmpty());
     }
 
+    @Test public void readingCorrectionAcrossClauseBoundariesKeepsTheRestOfTheSentence() {
+        String reading="きょうはがつこうにいく", converted="今日は月光に行く";
+        List<ReadingCorrections.ClauseMatch> matches=ReadingCorrections.clauseMatches(e,reading);
+        String[] segments={"3","今日","1","は","2","月","2","光","1","に","2","行く"};
+        ReadingCorrections found=ReadingCorrections.inClauses(matches,reading,converted,segments);
+        List<String> choices=new ArrayList<>(Arrays.asList(converted,reading));
+        Map<String,Learning.Word> added=found.addTo(choices,1);
+        assertEquals(Arrays.asList(converted,"今日は学校に行く",reading),choices);
+        assertEquals("きょうはがっこうにいく",added.get("今日は学校に行く").reading);
+
+        String[] noBoundary={"3","今日","3","は月","3","光に","2","行く"};
+        assertTrue(ReadingCorrections.inClauses(matches,reading,converted,noBoundary).likely.isEmpty());
+    }
+
     @Test public void panelsHaveSeparateEmojiAndFaceCategories() {
         assertTrue(e.lookup("#emoji.0").contains("😀"));
         assertTrue(e.lookup("#emoji.9").contains("🏁"));

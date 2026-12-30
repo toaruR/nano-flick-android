@@ -51,6 +51,7 @@ public class Keyboard extends InputMethodService {
     private List<String> clauseOptions = Collections.emptyList();
     private List<Learning.Word> corrections = Collections.emptyList();
     private Map<String,Learning.Word> readingCorrections = Collections.emptyMap();
+    private List<Learning.Word> clauseCorrections = Collections.emptyList();
     private static final int PAGE_SIZE=100;
     private int mode, selected, shift, page;
     private boolean expanded, allLoaded, clauseBusy, nativeClauses;
@@ -109,6 +110,7 @@ public class Keyboard extends InputMethodService {
         rawChoices = Collections.emptyList();
         corrections = Collections.emptyList();
         readingCorrections = Collections.emptyMap();
+        clauseCorrections = Collections.emptyList();
         word = "";
     }
 
@@ -597,7 +599,10 @@ public class Keyboard extends InputMethodService {
             selected=0;
             choiceMade=false;
             page=0;
+            nano.cancel();
+            clauseCorrections=Collections.emptyList();
             setConversionChoices();
+            if (!privateField) requestClauseCorrections();
             corrections=privateField || editing || word.length()>Learning.MAX_READING
                     ? Collections.emptyList() : correctionChoices();
             display();
@@ -835,6 +840,7 @@ public class Keyboard extends InputMethodService {
                 rawChoices=combined;
                 setConversionChoices();
                 selected=Math.max(0,choices.indexOf(current));
+                if (selected==0 && clauseCorrections.isEmpty()) requestClauseCorrections();
                 page=selected/PAGE_SIZE;
                 refresh();
             });
@@ -1050,6 +1056,7 @@ public class Keyboard extends InputMethodService {
 
     private void convert(String preview) {
         nano.cancel();
+        clauseCorrections=Collections.emptyList();
         rawChoices=engine.candidates(word,Collections.emptyMap());
         if (!preview.isEmpty()) {
             rawChoices.remove(preview);
@@ -1064,7 +1071,26 @@ public class Keyboard extends InputMethodService {
             if (ic()==null || !active() || choiceMade || editing) return;
             rawChoices=Engine.merge(word,Collections.emptyMap(),results,rawChoices);
             setConversionChoices();
+            requestClauseCorrections();
             display();
+            refresh();
+        });
+    }
+
+    private void requestClauseCorrections() {
+        List<ReadingCorrections.ClauseMatch> matches=learning.clauseCorrectionMatches(word);
+        matches.addAll(ReadingCorrections.clauseMatches(engine,word));
+        if (matches.isEmpty()) return;
+        String reading=word, converted=choices.get(0);
+        nano.splitClauses(context,reading,converted,true,segments -> {
+            if (ic()==null || !active() || privateField || editing || choiceMade || selected!=0 ||
+                    clauseIndex>=0 || clauseBusy || !word.equals(reading) || !choices.get(0).equals(converted)) return;
+            ReadingCorrections found=ReadingCorrections.inClauses(matches,reading,converted,segments);
+            clauseCorrections=found.likely;
+            int at=Math.min(choices.size(),userDictionary.predictionPosition(reading,choices));
+            Map<String,Learning.Word> added=found.addTo(choices,at);
+            if (added.isEmpty()) return;
+            readingCorrections.putAll(added);
             refresh();
         });
     }
@@ -1074,6 +1100,7 @@ public class Keyboard extends InputMethodService {
         readingCorrections=Collections.emptyMap();
         if (privateField || editing || word.length()>80) return;
         ReadingCorrections found=ReadingCorrections.find(engine,word,choices.get(0));
+        found.likely.addAll(clauseCorrections);
         int afterRegistered=Math.min(choices.size(),userDictionary.predictionPosition(word,choices));
         readingCorrections=found.addTo(choices,afterRegistered);
     }
@@ -1195,7 +1222,7 @@ public class Keyboard extends InputMethodService {
         Learning.Commit commit=learning.commit(reading,text,plain,picked,continuationEnabled(),parts);
         if (parts.isEmpty() && reading.length()>=3 && reading.length()<=Learning.MAX_READING) {
             int stamp=learning.generation();
-            nano.splitForLearning(context,reading,text,segments -> {
+            nano.splitClauses(context,reading,text,false,segments -> {
                 List<Learning.Word> split=new ArrayList<>();
                 int start=0;
                 for (int i=0;i<segments.length;i+=2) {

@@ -370,15 +370,38 @@ final class Learning {
 
     /** 完全一致する読みは通常の変換に任せる。打った字を勝手に濁点なしにはしない。 */
     static int match(String typed,String reading) {
-        if (typed.isEmpty() || typed.length()>reading.length()) return 0;
+        return match(typed,0,typed.length(),reading);
+    }
+
+    private static int match(String typed,int start,int length,String reading) {
+        if (length==0 || length>reading.length()) return 0;
         boolean loose=false;
-        for (int i=0;i<typed.length();i++) {
-            char key=typed.charAt(i), wanted=reading.charAt(i);
+        for (int i=0;i<length;i++) {
+            char key=typed.charAt(start+i), wanted=reading.charAt(i);
             if (key==wanted) continue;
             if (key!=Engine.baseKana(wanted)) return 0;
             loose=true;
         }
-        return loose ? 2 : typed.length()<reading.length() ? 1 : 0;
+        return loose ? 2 : length<reading.length() ? 1 : 0;
+    }
+
+    /** 文中の語は、印を付けずに読みを打ち終えたときだけ直す。 */
+    List<ReadingCorrections.ClauseMatch> clauseCorrectionMatches(String typed) {
+        List<ReadingCorrections.ClauseMatch> found=new ArrayList<>();
+        if (typed.length()<3 || typed.length()>80) return found;
+        for (int i=words.size()-1;i>=0;i--) {
+            Word word=words.get(i);
+            int length=word.reading.length();
+            if (word.sentence || length<2 || length>=typed.length() ||
+                    kana(word.text) && word.text.length()<3) continue;
+            char first=word.reading.charAt(0), base=Engine.baseKana(first);
+            for (int start=0;start+length<=typed.length();start++) {
+                char key=typed.charAt(start);
+                if ((key==first || key==base) && match(typed,start,length,word.reading)==2)
+                    found.add(new ReadingCorrections.ClauseMatch(start,start+length,word));
+            }
+        }
+        return found;
     }
 
     static List<Word> searchPredictions(String reading, String shown,
