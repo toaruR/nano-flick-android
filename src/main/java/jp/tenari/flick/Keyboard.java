@@ -73,7 +73,7 @@ public class Keyboard extends InputMethodService {
         prefs = getSharedPreferences("settings",0);
         learning = Learning.get(this);
         userDictionary = new UserDictionary(this);
-        try (AssetFileDescriptor fd = getAssets().openFd("words.dict");
+        try (AssetFileDescriptor fd = getAssets().openFd("words.mmap");
              FileInputStream input = fd.createInputStream()) {
             engine = new Engine(input.getChannel().map(FileChannel.MapMode.READ_ONLY,
                     fd.getStartOffset(), fd.getLength()));

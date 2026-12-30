@@ -42,7 +42,8 @@ for reading, faces in rows('lookup/kaomoji'):
             add('#face.' + reading, face)
 
 # Big-endian offsets followed by UTF-8 records sorted by reading.
-with (out / 'words.dict').open('wb') as f:
+(out / 'words.dict').unlink(missing_ok=True)
+with (out / 'words.mmap').open('wb') as f:
     offsets = []
     f.seek(4 * (len(words) + 2))
     for key in sorted(words):

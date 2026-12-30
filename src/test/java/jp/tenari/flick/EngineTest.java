@@ -9,7 +9,7 @@ import static org.junit.Assert.*;
 public class EngineTest {
     static Engine e;
     @BeforeClass public static void load() throws Exception {
-        e=new Engine(ByteBuffer.wrap(Files.readAllBytes(Paths.get("build/dictionary/words.dict"))));
+        e=new Engine(ByteBuffer.wrap(Files.readAllBytes(Paths.get("build/dictionary/words.mmap"))));
     }
     @Before public void reset() { e.clear(); }
 
