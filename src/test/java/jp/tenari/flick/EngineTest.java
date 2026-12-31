@@ -195,6 +195,15 @@ public class EngineTest {
         assertEquals("こどもをだっこする",offered.get("子供を抱っこする").reading);
     }
 
+    @Test public void focusedClauseOffersTheCorrectionWithItsParticle() {
+        List<String> choices=new ArrayList<>(Arrays.asList("起用は","器用は"));
+        ReadingCorrections focused=ReadingCorrections.forClause(e,"きようは");
+        Map<String,Learning.Word> added=focused.addTo(choices,1);
+        assertEquals("起用は",choices.get(0));
+        assertEquals("きょうは",added.get("今日は").reading);
+        assertTrue(ReadingCorrections.find(e,"きようは","起用は").likely.isEmpty());
+    }
+
     @Test public void twoAlignedMarkCorrectionsCanBeCombined() {
         String reading="きようはたつこ", converted="器用は達子";
         String[] parts={"3","器用","1","は","2","達","1","子"};

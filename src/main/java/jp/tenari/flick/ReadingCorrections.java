@@ -125,6 +125,18 @@ final class ReadingCorrections {
         return exact;
     }
 
+    static ReadingCorrections forClause(Engine engine,String reading) {
+        ReadingCorrections exact=rows(engine,reading,"");
+        if (!exact.likely.isEmpty() || !exact.others.isEmpty()) return exact;
+        for (String suffix:SUFFIXES) {
+            int end=reading.length()-suffix.length();
+            if (end<MIN_TAIL || !reading.endsWith(suffix)) continue;
+            ReadingCorrections found=rows(engine,reading.substring(0,end),suffix);
+            if (!found.likely.isEmpty() || !found.others.isEmpty()) return found;
+        }
+        return exact;
+    }
+
     private static ReadingCorrections rows(Engine engine,String typed,String suffix) {
         ReadingCorrections result=new ReadingCorrections();
         for (String row:engine.lookup("#reading."+typed)) {

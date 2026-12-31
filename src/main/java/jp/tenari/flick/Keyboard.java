@@ -59,6 +59,7 @@ public class Keyboard extends InputMethodService {
     private final List<Integer> clauseLengths=new ArrayList<>();
     private final List<String> clauseTexts=new ArrayList<>();
     private final Map<Integer,String> chosenClauses=new HashMap<>();
+    private final Map<Integer,String> correctedClauseReadings=new HashMap<>();
     private final ArrayDeque<ClauseAction> clauseActions=new ArrayDeque<>();
     private int clauseIndex=-1;
     private int composingStart=-1;
@@ -539,7 +540,10 @@ public class Keyboard extends InputMethodService {
     private LearnedCandidate learnedForChoice(int index) {
         if (privateField || !active() || editing || clauseBusy || index<0 || index>=choices.size()) return null;
         String text=choices.get(index);
-        if (clauseIndex>=0) return learning.learnedClause(word,text);
+        if (clauseIndex>=0) {
+            Learning.Word correction=readingCorrections.get(text);
+            return learning.learnedClause(correction==null ? word : correction.reading,text);
+        }
         Learning.Word readingCorrection=readingCorrections.get(text);
         if (readingCorrection!=null) return learning.learnedWord(text,readingCorrection);
         String first=rawChoices.isEmpty() ? "" : rawChoices.get(0);
@@ -608,6 +612,7 @@ public class Keyboard extends InputMethodService {
         fallback.addAll(dictionary(word));
         if (clauseTexts.get(clauseIndex).equals(forgottenText)) {
             String original=chosenClauses.remove(clauseIndex);
+            correctedClauseReadings.remove(clauseIndex);
             if (original!=null && !original.equals(forgottenText)) {
                 clauseTexts.set(clauseIndex,original);
             } else if (!fallback.isEmpty()) {
@@ -619,6 +624,7 @@ public class Keyboard extends InputMethodService {
         available.addAll(fallback);
         choices=new ArrayList<>(available);
         if (!privateField) choices=userDictionary.ranked(word,choices);
+        addClauseCorrections();
         selected=Math.max(0,choices.indexOf(clauseTexts.get(clauseIndex)));
         page=selected/PAGE_SIZE;
         display();
@@ -1200,11 +1206,18 @@ public class Keyboard extends InputMethodService {
         for (int i=0;i<count;i++) {
             int end=start+clauseLengths.get(i);
             String text=clauseTexts.get(i), plain=chosenClauses.get(i);
-            parts.add(new Learning.Word(engine.reading.substring(start,end),text,plain==null ? text : plain,
+            String reading=correctedClauseReadings.getOrDefault(i,engine.reading.substring(start,end));
+            parts.add(new Learning.Word(reading,text,plain==null ? text : plain,
                     plain!=null,false));
             start=end;
         }
         return parts;
+    }
+
+    private String readingForParts(List<Learning.Word> parts) {
+        StringBuilder reading=new StringBuilder();
+        for (Learning.Word part:parts) reading.append(part.reading);
+        return reading.toString();
     }
 
     private void acceptPrediction(Learning.Word prediction) {
@@ -1253,7 +1266,7 @@ public class Keyboard extends InputMethodService {
         connection.beginBatchEdit();
         try {
             if (connection.commitText(head,1))
-                record(engine.reading.substring(0,end),head.toString(),head.toString(),false,parts);
+                record(readingForParts(parts),head.toString(),head.toString(),false,parts);
             reset();
             if (!rest.isEmpty()) {
                 if (!privateField) context=preceding.substring(Math.max(0,preceding.length()-96));
@@ -1275,12 +1288,14 @@ public class Keyboard extends InputMethodService {
             commit(true);
             return;
         }
-        chosenClauses.putIfAbsent(clauseIndex,clauseTexts.get(clauseIndex));
-        clauseTexts.set(clauseIndex,choices.get(index));
+        pickClause(choices.get(index));
         expanded=false;
-        display();
-        if (clauseIndex+1<clauseTexts.size()) move(1,true);
-        else refresh();
+        if (clauseIndex+1<clauseTexts.size()) {
+            display();
+            move(1,true);
+        } else {
+            finishAll();
+        }
     }
 
     private void finishAll() {
@@ -1289,8 +1304,10 @@ public class Keyboard extends InputMethodService {
             commit(editing || choiceMade);
         } else {
             String text=String.join("",clauseTexts);
-            if (ic().commitText(text,1))
-                record(engine.reading.toString(),text,text,false,selectedParts(clauseTexts.size()));
+            if (ic().commitText(text,1)) {
+                List<Learning.Word> parts=selectedParts(clauseTexts.size());
+                record(readingForParts(parts),text,text,false,parts);
+            }
             reset();
             refresh();
         }
@@ -1304,6 +1321,7 @@ public class Keyboard extends InputMethodService {
         clauseTexts.clear();
         clauseOptions=Collections.emptyList();
         chosenClauses.clear();
+        correctedClauseReadings.clear();
         clauseActions.clear();
         nativeClauses=clauseBusy=false;
     }
@@ -1328,7 +1346,7 @@ public class Keyboard extends InputMethodService {
         ClauseAction action=clauseActions.remove();
         String reading=engine.reading.toString();
         String current=choices.get(selected);
-        String shown=readingCorrections.containsKey(current) ? choices.get(0) : current;
+        String shown=clauseIndex<0 && readingCorrections.containsKey(current) ? choices.get(0) : current;
         if (privateField || reading.length()>80 || (clauseIndex>=0 && !nativeClauses)) {
             editDictionaryClauses(action,reading,shown);
             return;
@@ -1350,10 +1368,14 @@ public class Keyboard extends InputMethodService {
                 lengths.add(length);
                 samePrefix &= i<clauseLengths.size() && length==clauseLengths.get(i);
                 boolean keep=samePrefix && (action.focus || i<=edited);
-                if (!keep) chosenClauses.remove(i);
+                if (!keep) {
+                    chosenClauses.remove(i);
+                    correctedClauseReadings.remove(i);
+                }
                 texts.add(keep ? clauseTexts.get(i) : result.segments[i*2+1]);
             }
             chosenClauses.keySet().removeIf(i -> i>=texts.size());
+            correctedClauseReadings.keySet().removeIf(i -> i>=texts.size());
             if (clauseIndex<0 && texts.size()==1) texts.set(0,shown);
             nativeClauses=true;
             showClauses(result.index,lengths,texts,Arrays.asList(result.options));
@@ -1378,6 +1400,7 @@ public class Keyboard extends InputMethodService {
             if (length!=lengths.get(index)) {
                 int changed=index;
                 chosenClauses.keySet().removeIf(i -> i>=changed);
+                correctedClauseReadings.keySet().removeIf(i -> i>=changed);
                 lengths.subList(index,lengths.size()).clear();
                 texts.subList(index,texts.size()).clear();
                 lengths.add(length);
@@ -1423,9 +1446,31 @@ public class Keyboard extends InputMethodService {
         available.addAll(dictionary(word));
         choices=new ArrayList<>(available);
         if (!privateField) choices=userDictionary.ranked(word,choices);
+        addClauseCorrections();
         page=selected=0;
         display();
         refresh();
+    }
+
+    private void addClauseCorrections() {
+        readingCorrections=Collections.emptyMap();
+        if (privateField) return;
+        ReadingCorrections found=ReadingCorrections.forClause(engine,word);
+        found.likely.addAll(found.others);
+        found.others.clear();
+        int at=Math.min(choices.size(),userDictionary.predictionPosition(word,choices));
+        readingCorrections=found.addTo(choices,at);
+    }
+
+    private void pickClause(String text) {
+        String previous=clauseTexts.get(clauseIndex);
+        if (!text.equals(previous)) {
+            Learning.Word correction=readingCorrections.get(text);
+            if (correction==null) correctedClauseReadings.remove(clauseIndex);
+            else correctedClauseReadings.put(clauseIndex,correction.reading);
+        }
+        chosenClauses.putIfAbsent(clauseIndex,previous);
+        clauseTexts.set(clauseIndex,text);
     }
 
     private void modifyReadingField(int direction) {
@@ -1521,8 +1566,7 @@ public class Keyboard extends InputMethodService {
                     selected=(selected+1)%choices.size();
                     page=selected/PAGE_SIZE;
                     if (clauseIndex>=0) {
-                        chosenClauses.putIfAbsent(clauseIndex,clauseTexts.get(clauseIndex));
-                        clauseTexts.set(clauseIndex,choices.get(selected));
+                        pickClause(choices.get(selected));
                     } else choiceMade=true;
                     display();
                     refresh();
