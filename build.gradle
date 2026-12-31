@@ -1,5 +1,11 @@
 plugins { id 'com.android.application' version '8.12.1' }
 
+def readingBench = providers.gradleProperty('readingBench').orNull
+if (readingBench != null && !(readingBench in ['model', 'dictionary'])) {
+    throw new GradleException('readingBench must be model or dictionary')
+}
+def sharedBuild = layout.projectDirectory.dir('build')
+if (readingBench != null) layout.buildDirectory.set(sharedBuild.dir("reading-variants/${readingBench}"))
 def iosProject = providers.fileContents(layout.projectDirectory.file('../src-ios/project.yml')).asText.get()
 def releaseVersion = iosProject =~ /(?m)^[ \t]+MARKETING_VERSION:[ \t]*"([0-9]+\.[0-9]+\.[0-9]+)"[ \t]*\r?$/
 def releaseBuild = iosProject =~ /(?m)^[ \t]+CURRENT_PROJECT_VERSION:[ \t]*"([0-9]+)"[ \t]*\r?$/
@@ -16,26 +22,53 @@ android {
         versionCode releaseBuild.group(1).toInteger()
         versionName releaseVersion.group(1)
     }
-    sourceSets.main.assets.srcDir layout.buildDirectory.dir('dictionary')
-    sourceSets.main.jniLibs.srcDir layout.buildDirectory.dir('native')
-    sourceSets.main.assets.srcDir layout.buildDirectory.dir('model')
+    buildTypes {
+        debug {
+            if (readingBench != null) applicationIdSuffix ".readingbench.${readingBench}"
+        }
+    }
+    sourceSets.main.assets.srcDir sharedBuild.dir(
+        readingBench == 'model' ? 'reading-bench/model' : 'dictionary')
+    if (readingBench != null) {
+        sourceSets.debug.java.srcDir 'src/reading-bench/java'
+        sourceSets.debug.manifest.srcFile 'src/reading-bench/AndroidManifest.xml'
+        sourceSets.debug.assets.srcDir sharedBuild.dir('reading-bench/common')
+        applicationVariants.all { variant ->
+            if (variant.buildType.name == 'debug') {
+                variant.outputs.all { outputFileName = "TenariFlick-${variant.flavorName}-${readingBench}-bench.apk" }
+            }
+        }
+    }
+    sourceSets.main.jniLibs.srcDir sharedBuild.dir('native')
+    sourceSets.main.assets.srcDir sharedBuild.dir('model')
     androidResources.noCompress += 'mmap'
 }
 dependencies { testImplementation 'junit:junit:4.13.2' }
 
 def generateDictionary = tasks.register('generateDictionary', Exec) {
     inputs.files('dictionary.py', '../src-ios/Dictionaries', '../src-ios/App/Licenses', '../src-ios/LICENSE')
-    outputs.dir layout.buildDirectory.dir('dictionary')
+    outputs.dir sharedBuild.dir('dictionary')
     commandLine(System.getenv('PYTHON') ?: 'python', 'dictionary.py')
 }
 tasks.named('preBuild') { dependsOn generateDictionary }
 
+if (readingBench != null) {
+    def trainReadingBench = tasks.register('trainReadingBench', Exec) {
+        dependsOn generateDictionary
+        inputs.files('tools/train-reading-model.py', 'dictionary.py')
+        inputs.dir sharedBuild.dir('dictionary')
+        inputs.file sharedBuild.file('model/lexicon.dict')
+        outputs.dir sharedBuild.dir('reading-bench')
+        commandLine(System.getenv('PYTHON') ?: 'python', 'tools/train-reading-model.py')
+    }
+    tasks.named('preBuild') { dependsOn trainReadingBench }
+}
 
 tasks.named('preBuild') {
     doFirst {
         ['native/arm64-v8a/libnano.so','native/x86_64/libnano.so',
          'model/config.json','model/vocab.json','model/lexicon.dict','model/model.safetensors'].each {
-            if (!layout.buildDirectory.file(it).get().asFile.isFile())
+            if (!sharedBuild.file(it).asFile.isFile())
                 throw new GradleException("Missing $it. Run native.ps1 first.")
         }
     }

@@ -1,0 +1,9 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <instrumentation android:name="jp.tenari.flick.ReadingBenchmark"
+        android:targetPackage="${applicationId}" />
+    <application android:label="Tenari Reading Benchmark" tools:replace="android:label">
+        <service android:name="jp.tenari.flick.Keyboard" android:enabled="false"/>
+        <activity android:name="jp.tenari.flick.Setup" android:enabled="false"/>
+    </application>
+</manifest>
