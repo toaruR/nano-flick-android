@@ -28,6 +28,7 @@ public class Keyboard extends InputMethodService {
     private View closeButton, inputSwitcher;
     private View navigationDecor;
     private int systemBackId, systemSwitcherId;
+    private int navInsetBottom, systemNavHeight;
     private final ViewTreeObserver.OnPreDrawListener navigationVisibility=this::syncNavigationButtons;
     private LinearLayout adjustActions, adjustTools;
     private static final int ADJUST_ROW_HEIGHT=48;
@@ -176,11 +177,11 @@ public class Keyboard extends InputMethodService {
         board.setBackgroundColor(0xffd9e2ed);
         if (android.os.Build.VERSION.SDK_INT >= 35) {
             board.setOnApplyWindowInsetsListener((v,insets) -> {
-                int bottom=insets.getInsets(WindowInsets.Type.navigationBars()).bottom;
-                v.setPadding(0,0,0,Math.max(dp(24),bottom));
+                navInsetBottom=insets.getInsets(WindowInsets.Type.navigationBars()).bottom;
+                updateBottomPadding();
                 return insets;
             });
-            board.setPadding(0,0,0,dp(24));
+            updateBottomPadding();
         }
         toolbar = new LinearLayout(this);
         toolbar.setGravity(Gravity.CENTER_VERTICAL);
@@ -305,9 +306,36 @@ public class Keyboard extends InputMethodService {
         navigationDecor=null;
     }
 
+    private boolean updateBottomPadding() {
+        if (board==null || android.os.Build.VERSION.SDK_INT < 35) return false;
+        int bottom=Math.max(Math.max(dp(24),navInsetBottom),systemNavHeight);
+        if (board.getPaddingBottom()==bottom) return false;
+        board.setPadding(0,0,0,bottom);
+        return true;
+    }
+
+    private int systemNavButtonHeight(int systemId) {
+        if (systemId==0 || navigationDecor==null) return 0;
+        View systemButton=navigationDecor.findViewById(systemId);
+        if (systemButton==null || !systemButton.isShown() ||
+                systemButton.getWidth()<=0 || systemButton.getHeight()<=0 || systemButton.getAlpha()<=0)
+            return 0;
+        int decorHeight=navigationDecor.getHeight();
+        int[] loc=new int[2];
+        systemButton.getLocationInWindow(loc);
+        int fromBottom=decorHeight>0 && loc[1]>0 && loc[1]<decorHeight
+                ? decorHeight-loc[1] : systemButton.getHeight();
+        return Math.min(dp(96),Math.max(systemButton.getHeight(),fromBottom));
+    }
+
     private boolean syncNavigationButtons() {
         boolean changed=syncNavigationButton(closeButton,systemBackId);
         changed|=syncNavigationButton(inputSwitcher,systemSwitcherId);
+        int navHeight=Math.max(systemNavButtonHeight(systemBackId),systemNavButtonHeight(systemSwitcherId));
+        if (navHeight!=systemNavHeight) {
+            systemNavHeight=navHeight;
+            changed|=updateBottomPadding();
+        }
         return !changed;
     }
 
