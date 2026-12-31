@@ -1515,14 +1515,18 @@ public class Keyboard extends InputMethodService {
             }
             if (dir>=set.length()) return;
             char c=set.charAt(dir);
-            if (mode==0 && !password && !readingField && ((c>='ぁ' && c<='ゖ') || c=='ー')) {
-                if (clauseIndex>=0 || (!editing && choiceMade)) finishAll();
+            if (shift!=0) c=Character.toUpperCase(c);
+            boolean kana=mode==0 && !password && !readingField && ((c>='ぁ' && c<='ゖ') || c=='ー');
+            if (clauseIndex>=0 || (!editing && choiceMade)) finishAll();
+            // 記号と英数字は、文の途中なら未確定に加える。未確定がなければそのまま入れる
+            if (kana || active()) {
+                if (shift==1) shift=0;
                 if (!active() && !privateField) {
                     context=beforeCursor();
                     learning.checkCursor(context);
                 }
                 char alternative='\0';
-                if (neighbor!=null && !privateField) {
+                if (kana && neighbor!=null && !privateField) {
                     String near=Engine.KEYS[0][neighbor.key];
                     if (dir<near.length()) alternative=near.charAt(dir);
                 }
@@ -1531,9 +1535,8 @@ public class Keyboard extends InputMethodService {
                 else engine.insert(c);
                 compose();
             } else {
-                finishAll();
                 if (mode!=0 || id!=11) learning.breakChain();
-                ic().commitText(String.valueOf(shift==0 ? c : Character.toUpperCase(c)),1);
+                ic().commitText(String.valueOf(c),1);
                 if (shift==1) { shift=0; refresh(); }
             }
             return;
@@ -1542,8 +1545,7 @@ public class Keyboard extends InputMethodService {
             case 12:
                 int target=layoutTarget(dir);
                 if (target==mode) break;
-                finishAll();
-                learning.breakChain();
+                if (!active()) learning.breakChain();
                 mode=target;
                 shift=0;
                 refresh();

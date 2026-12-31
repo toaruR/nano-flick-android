@@ -227,6 +227,16 @@ public class EngineTest {
         assertNotEquals(smiles,greetings);
         assertTrue(e.lookup("#face.かおもじ").size()>100);
     }
+    @Test public void lettersInTheReadingStayAsTyped() {
+        assertEquals(Arrays.asList("今日はABCを","きょうはABCを","今日はabcを"),
+                Engine.keepLiterals("きょうはABCを",new String[]{"今日はabcを","今日はABCを","きょうはABCを"}));
+        assertEquals(Arrays.asList("ごご3じ","午後三時"),Engine.keepLiterals("ごご3じ",new String[]{"午後三時"}));
+        assertEquals(Arrays.asList("1と2","2と1"),Engine.keepLiterals("1と2",new String[]{"2と1","1と2"}));
+        assertEquals(Arrays.asList("今日は、","きょうは、"),
+                Engine.keepLiterals("きょうは、",new String[]{"今日は、","きょうは、"}));
+        assertEquals("今日はABC",Engine.merge("きょうはABC",Collections.emptyMap(),
+                new String[]{"今日はabc","今日はABC"},Collections.emptyList()).get(0));
+    }
     @Test public void memory() {
         assertEquals("今日",e.candidates("きょう",Collections.emptyMap()).get(0));
         List<String> items=e.candidates("きょう",Collections.singletonMap("きょう","きょう"));

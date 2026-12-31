@@ -161,8 +161,37 @@ final class Engine {
         LinkedHashSet<String> items=new LinkedHashSet<>();
         if (memory.containsKey(key)) items.add((String)memory.get(key));
         if (key.length()==1) items.add(key);
-        for (String text:ai) if (!text.isEmpty()) items.add(text);
+        for (String text:keepLiterals(key,ai)) if (!text.isEmpty()) items.add(text);
         items.addAll(fallback);
         return new ArrayList<>(items);
+    }
+
+    private static boolean literal(char c) {
+        return !(c>='ぁ' && c<='ゖ' || c=='ー' || "、。？！…".indexOf(c)>=0);
+    }
+
+    /** 読みに混ぜた英数字などを、打ったとおりに残す変換を先に並べる。なければ読みのままを先頭にする。 */
+    static List<String> keepLiterals(String reading,String[] ai) {
+        List<String> runs=new ArrayList<>();
+        for (int start=0;start<reading.length();) {
+            int end=start;
+            while (end<reading.length() && literal(reading.charAt(end))) end++;
+            if (end>start) runs.add(reading.substring(start,end));
+            start=end+1;
+        }
+        if (runs.isEmpty()) return Arrays.asList(ai);
+        List<String> kept=new ArrayList<>(), changed=new ArrayList<>();
+        for (String text:ai) {
+            int at=0;
+            for (String run:runs) {
+                int found=text.indexOf(run,at);
+                at=found<0 ? -1 : found+run.length();
+                if (at<0) break;
+            }
+            (at<0 ? changed : kept).add(text);
+        }
+        if (kept.isEmpty()) kept.add(reading);
+        kept.addAll(changed);
+        return kept;
     }
 }
