@@ -214,6 +214,13 @@ public class EngineTest {
         assertEquals("今日は抱っこ",candidates.get(1));
         assertFalse(candidates.contains("きろうは抱っこ"));
         assertFalse(candidates.contains("にようは抱っこ"));
+
+        // 文節の範囲を縮めてから全体に戻しても、同じ補正を出す
+        List<String> whole=new ArrayList<>(Collections.singletonList("器用は立つ子"));
+        Map<String,Learning.Word> offered=ReadingCorrections.forWhole(e,reading,converted,found.likely).addTo(whole,1);
+        assertTrue(whole.contains("今日は抱っこ"));
+        assertEquals("きょうはだっこ",offered.get("今日は抱っこ").reading);
+        assertFalse(ReadingCorrections.forClause(e,reading).likely.stream().anyMatch(w -> w.text.equals("今日は抱っこ")));
     }
 
     @Test public void panelsHaveSeparateEmojiAndFaceCategories() {

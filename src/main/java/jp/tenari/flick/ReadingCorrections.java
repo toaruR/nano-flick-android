@@ -137,6 +137,14 @@ final class ReadingCorrections {
         return exact;
     }
 
+    /** 文節の範囲が読み全体に戻ったときは、範囲を動かす前に出していた文中の補正も出す。 */
+    static ReadingCorrections forWhole(Engine engine,String reading,String converted,List<Learning.Word> inClauses) {
+        ReadingCorrections found=forClause(engine,reading);
+        found.likely.addAll(find(engine,reading,converted).likely);
+        found.likely.addAll(inClauses);
+        return found;
+    }
+
     private static ReadingCorrections rows(Engine engine,String typed,String suffix) {
         ReadingCorrections result=new ReadingCorrections();
         for (String row:engine.lookup("#reading."+typed)) {

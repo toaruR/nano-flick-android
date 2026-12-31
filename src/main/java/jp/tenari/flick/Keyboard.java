@@ -586,6 +586,7 @@ public class Keyboard extends InputMethodService {
             return;
         }
         learning.forget(target.entries);
+        clauseCorrections.removeIf(word -> target.entries.stream().anyMatch(entry -> entry.sameEntry(word.origin())));
         if (!active() || editing || clauseBusy) {
             refresh();
             return;
@@ -1455,7 +1456,9 @@ public class Keyboard extends InputMethodService {
     private void addClauseCorrections() {
         readingCorrections=Collections.emptyMap();
         if (privateField) return;
-        ReadingCorrections found=ReadingCorrections.forClause(engine,word);
+        ReadingCorrections found=clauseLengths.size()==1 && !rawChoices.isEmpty()
+                ? ReadingCorrections.forWhole(engine,word,ranked(word,rawChoices).get(0),clauseCorrections)
+                : ReadingCorrections.forClause(engine,word);
         found.likely.addAll(found.others);
         found.others.clear();
         int at=Math.min(choices.size(),userDictionary.predictionPosition(word,choices));
