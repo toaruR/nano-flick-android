@@ -49,7 +49,6 @@ public class Keyboard extends InputMethodService {
     private List<String> choices = Collections.emptyList();
     private List<String> rawChoices = Collections.emptyList();
     private List<String> clauseOptions = Collections.emptyList();
-    private List<Learning.Word> corrections = Collections.emptyList();
     private Map<String,Learning.Word> readingCorrections = Collections.emptyMap();
     private List<Learning.Word> clauseCorrections = Collections.emptyList();
     private static final int PAGE_SIZE=100;
@@ -108,7 +107,6 @@ public class Keyboard extends InputMethodService {
         symbolsOpen=false;
         choices = Collections.emptyList();
         rawChoices = Collections.emptyList();
-        corrections = Collections.emptyList();
         readingCorrections = Collections.emptyMap();
         clauseCorrections = Collections.emptyList();
         word = "";
@@ -568,11 +566,6 @@ public class Keyboard extends InputMethodService {
                 if (p.text.equals(candidate.text)) return true;
             }
         }
-        if (!choiceMade) {
-            for (Learning.Word c:corrections) {
-                if (c.text.equals(candidate.text)) return true;
-            }
-        }
         return false;
     }
 
@@ -603,8 +596,6 @@ public class Keyboard extends InputMethodService {
             clauseCorrections=Collections.emptyList();
             setConversionChoices();
             if (!privateField) requestClauseCorrections();
-            corrections=privateField || editing || word.length()>Learning.MAX_READING
-                    ? Collections.emptyList() : correctionChoices();
             display();
             refresh();
         }
@@ -879,16 +870,6 @@ public class Keyboard extends InputMethodService {
                 for (Learning.Word prediction:learning.predictions(word,choices.get(0))) {
                     if (shown.add(prediction.text)) addPrediction(prediction,false);
                 }
-                if (!editing && !choiceMade) {
-                    Set<String> corrected=new HashSet<>();
-                    for (Learning.Word correction:corrections) {
-                        if (!corrected.add(correction.text)) continue;
-                        String label=shown.contains(correction.text)
-                                ? correction.text+"（"+correction.reading+"）" : correction.text;
-                        addPrediction(correction,true,label);
-                        if (corrected.size()==3) break;
-                    }
-                }
             }
         }
         if (end<choices.size()) chip("続き ›",false,() -> turnPage(page+1));
@@ -1063,8 +1044,6 @@ public class Keyboard extends InputMethodService {
             rawChoices.add(0,preview);
         }
         setConversionChoices();
-        corrections=privateField || editing || word.length()>Learning.MAX_READING
-                ? Collections.emptyList() : correctionChoices();
         display();
         if (privateField || editing || word.length()>80) return;
         nano.request(context,word,results -> {
@@ -1103,28 +1082,6 @@ public class Keyboard extends InputMethodService {
         found.likely.addAll(clauseCorrections);
         int afterRegistered=Math.min(choices.size(),userDictionary.predictionPosition(word,choices));
         readingCorrections=found.addTo(choices,afterRegistered);
-    }
-
-    private List<Learning.Word> correctionChoices() {
-        List<Learning.Word> result=new ArrayList<>();
-        List<Learning.Word> predictions=new ArrayList<>();
-        for (String reading:engine.alternateReadings()) {
-            List<String> found=engine.lookup(reading);
-            Learning.Word learned=learning.choice(reading);
-            String shown=reading;
-            if (learned!=null) {
-                result.add(learned);
-                shown=learned.text;
-            }
-            if (!found.isEmpty()) {
-                String text=found.get(0);
-                result.add(new Learning.Word(reading,text,text,true,false));
-                if (learned==null) shown=text;
-            }
-            predictions.addAll(learning.predictions(reading,shown));
-        }
-        result.addAll(predictions);
-        return result;
     }
 
     private void compose() {

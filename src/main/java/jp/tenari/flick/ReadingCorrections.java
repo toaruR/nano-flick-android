@@ -16,11 +16,17 @@ final class ReadingCorrections {
     static final class ClauseMatch {
         final int start,end;
         final Learning.Word word;
+        final boolean weak;
 
         ClauseMatch(int start,int end,Learning.Word word) {
+            this(start,end,word,false);
+        }
+
+        ClauseMatch(int start,int end,Learning.Word word,boolean weak) {
             this.start=start;
             this.end=end;
             this.word=word;
+            this.weak=weak;
         }
     }
 
@@ -31,11 +37,24 @@ final class ReadingCorrections {
             int last=Math.min(reading.length(),start+MAX_WORD);
             for (int end=last;end>=start+MIN_TAIL;end--) {
                 if (start==0 && end==reading.length()) continue;
-                for (Learning.Word word:rows(engine,reading.substring(start,end),"").likely)
+                String typed=reading.substring(start,end);
+                ReadingCorrections rows=rows(engine,typed,"");
+                for (Learning.Word word:rows.likely)
                     matches.add(new ClauseMatch(start,end,word));
+                for (Learning.Word word:rows.others)
+                    if (onlySmallKanaChanged(typed,word.reading)) matches.add(new ClauseMatch(start,end,word,true));
             }
         }
         return matches;
+    }
+
+    private static boolean onlySmallKanaChanged(String typed,String corrected) {
+        if (typed.length()!=corrected.length()) return false;
+        for (int i=0;i<typed.length();i++) {
+            char c=corrected.charAt(i);
+            if (typed.charAt(i)!=c && "ぁぃぅぇぉっゃゅょ".indexOf(c)<0) return false;
+        }
+        return true;
     }
 
     static ReadingCorrections inClauses(List<ClauseMatch> matches,String reading,String converted,String[] clauses) {
@@ -55,16 +74,43 @@ final class ReadingCorrections {
         if (offset!=reading.length() || position!=converted.length()) return found;
         Set<String> seen=new HashSet<>();
         seen.add(converted);
+        List<ClauseMatch> strong=new ArrayList<>(), aligned=new ArrayList<>();
         for (ClauseMatch match:matches) {
-            Integer start=offsets.get(match.start), end=offsets.get(match.end);
-            if (start==null || end==null) continue;
-            String text=converted.substring(0,start)+match.word.text+converted.substring(end);
-            if (!seen.add(text)) continue;
-            String corrected=reading.substring(0,match.start)+match.word.reading+reading.substring(match.end);
-            found.likely.add(new Learning.Word(corrected,text,text,false,true,match.word.origin()));
+            if (!offsets.containsKey(match.start) || !offsets.containsKey(match.end)) continue;
+            aligned.add(match);
+            if (!match.weak) strong.add(match);
+        }
+        if (strong.isEmpty()) return found;
+        aligned.sort(Comparator.comparing(match -> match.weak));
+        List<ClauseMatch> combined=new ArrayList<>();
+        for (ClauseMatch match:aligned) {
+            if (combined.stream().noneMatch(part -> part.start<match.end && match.start<part.end))
+                combined.add(match);
+        }
+        if (combined.size()>1) {
+            combined.sort(Comparator.comparingInt(match -> match.start));
+            found.addClauseCandidate(combined,strong.get(0),reading,converted,offsets,seen);
+        }
+        for (ClauseMatch match:strong) {
+            found.addClauseCandidate(Collections.singletonList(match),match,reading,converted,offsets,seen);
             if (found.likely.size()==MAX_TAILS) break;
         }
         return found;
+    }
+
+    private void addClauseCandidate(List<ClauseMatch> parts,ClauseMatch origin,String reading,String converted,
+            Map<Integer,Integer> offsets,Set<String> seen) {
+        StringBuilder text=new StringBuilder(), corrected=new StringBuilder();
+        int previous=0;
+        for (ClauseMatch part:parts) {
+            text.append(converted,offsets.get(previous),offsets.get(part.start)).append(part.word.text);
+            corrected.append(reading,previous,part.start).append(part.word.reading);
+            previous=part.end;
+        }
+        String candidate=text.append(converted,offsets.get(previous),converted.length()).toString();
+        if (seen.add(candidate)) likely.add(new Learning.Word(
+                corrected.append(reading,previous,reading.length()).toString(),
+                candidate,candidate,false,true,origin.word.origin()));
     }
 
     static ReadingCorrections find(Engine engine,String reading,String converted) {

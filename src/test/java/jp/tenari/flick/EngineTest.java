@@ -141,8 +141,7 @@ public class EngineTest {
         assertFalse(e.lookup("がつこう").contains("学校"));
         assertTrue(ReadingCorrections.find(e,"てんふら","てんふら").likely.stream()
                 .anyMatch(w -> w.text.equals("天ぷら") && w.reading.equals("てんぷら")));
-        assertTrue(ReadingCorrections.find(e,"こんにちわ","こんにちわ").likely.stream()
-                .anyMatch(w -> w.text.equals("こんにちは") && w.reading.equals("こんにちは")));
+        assertTrue(ReadingCorrections.find(e,"こんにちわ","こんにちわ").likely.isEmpty());
     }
 
     @Test public void normalReadingsKeepTheirConversionsAheadOfCorrections() {
@@ -183,6 +182,29 @@ public class EngineTest {
 
         String[] noBoundary={"3","今日","3","は月","3","光に","2","行く"};
         assertTrue(ReadingCorrections.inClauses(matches,reading,converted,noBoundary).likely.isEmpty());
+    }
+
+    @Test public void dictionaryCorrectionInTheMiddleDoesNotRequireLearning() {
+        String reading="こどもをたつこする", converted="子供を達子する";
+        String[] segments={"3","子供","1","を","2","達","1","子","2","する"};
+        ReadingCorrections found=ReadingCorrections.inClauses(
+                ReadingCorrections.clauseMatches(e,reading),reading,converted,segments);
+        List<String> candidates=new ArrayList<>(Collections.singletonList(converted));
+        Map<String,Learning.Word> offered=found.addTo(candidates,1);
+        assertEquals("子供を抱っこする",candidates.get(1));
+        assertEquals("こどもをだっこする",offered.get("子供を抱っこする").reading);
+    }
+
+    @Test public void twoAlignedMarkCorrectionsCanBeCombined() {
+        String reading="きようはたつこ", converted="器用は達子";
+        String[] parts={"3","器用","1","は","2","達","1","子"};
+        ReadingCorrections found=ReadingCorrections.inClauses(
+                ReadingCorrections.clauseMatches(e,reading),reading,converted,parts);
+        List<String> candidates=new ArrayList<>(Collections.singletonList(converted));
+        found.addTo(candidates,1);
+        assertEquals("今日は抱っこ",candidates.get(1));
+        assertFalse(candidates.contains("きろうは抱っこ"));
+        assertFalse(candidates.contains("にようは抱っこ"));
     }
 
     @Test public void panelsHaveSeparateEmojiAndFaceCategories() {
