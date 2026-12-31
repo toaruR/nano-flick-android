@@ -76,6 +76,7 @@ public class Setup extends Activity {
         toggle("キーを押したときの音","sound",false);
         toggle("キーを押したときの振動","vibration",true);
         toggle("続きの予測","predict.continuation",true);
+        toggle("英字をQWERTY配列にする","qwerty",false);
         TextView height=title("",16);
         SeekBar size=new SeekBar(this);
         size.setMax(36);

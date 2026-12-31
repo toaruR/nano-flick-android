@@ -19,6 +19,7 @@ import java.util.*;
 public class Keyboard extends InputMethodService {
     private Engine engine;
     private Board grid;
+    private QwertyBoard qwertyBoard;
     private Nano nano;
     private String context="";
     private SharedPreferences prefs;
@@ -54,6 +55,7 @@ public class Keyboard extends InputMethodService {
     private List<Learning.Word> clauseCorrections = Collections.emptyList();
     private static final int PAGE_SIZE=100;
     private int mode, selected, shift, page;
+    private boolean qwertyNumber, qwertyNumberShift;
     private boolean expanded, allLoaded, clauseBusy, nativeClauses;
     private boolean choiceMade;
     private boolean symbolsOpen;
@@ -132,6 +134,8 @@ public class Keyboard extends InputMethodService {
         reset();
         if (!restarting) learning.breakChain();
         shift = 0;
+        qwertyNumber = false;
+        qwertyNumberShift = false;
         int type = info.inputType & InputType.TYPE_MASK_CLASS;
         textField = type == InputType.TYPE_CLASS_TEXT;
         int variant = info.inputType & InputType.TYPE_MASK_VARIATION;
@@ -240,6 +244,7 @@ public class Keyboard extends InputMethodService {
         board.addView(panel,-1,dp(240));
         symbolPicker=new SymbolPicker(this,this::insertSymbol,() -> {
             mode=shift=0;
+            qwertyNumber=qwertyNumberShift=false;
             refresh();
         });
         board.addView(symbolPicker,-1,dp(240));
@@ -270,6 +275,10 @@ public class Keyboard extends InputMethodService {
         board.setBackground(image==null ? new android.graphics.drawable.ColorDrawable(0xffd9e2ed) : new BoardPicture(image));
         grid.pictureOpacity=image==null ? 0 : prefs.getInt(BoardPicture.OPACITY,BoardPicture.DEFAULT_OPACITY);
         grid.invalidate();
+        if (qwertyBoard!=null) {
+            qwertyBoard.pictureOpacity=grid.pictureOpacity;
+            qwertyBoard.invalidate();
+        }
         refresh();
     }
 
@@ -280,6 +289,7 @@ public class Keyboard extends InputMethodService {
             closeSymbols();
             board.setBackgroundColor(0xffd9e2ed);
             grid.pictureOpacity=0;
+            if (qwertyBoard!=null) qwertyBoard.pictureOpacity=0;
         }
     }
 
@@ -360,6 +370,7 @@ public class Keyboard extends InputMethodService {
         }
         int height=Math.min(4*row*grid.heightPercent/100,maxHeight);
         grid.getLayoutParams().height=height;
+        if (qwertyBoard!=null) qwertyBoard.getLayoutParams().height=height;
         panel.getLayoutParams().height=height;
         symbolPicker.getLayoutParams().height=height;
         heightValue.setText("高さ "+grid.heightPercent+"%");
@@ -696,6 +707,7 @@ public class Keyboard extends InputMethodService {
         eraseBar.setVisibility(View.GONE);
         toolbar.setVisibility(View.VISIBLE);
         grid.showErase(null,0,0);
+        if (qwertyBoard!=null) qwertyBoard.showErase(null,0,0);
     }
 
     /** 選んだ文字をまとめて消す。選んでいる間に欄が変わり、末尾が違っていたら何もしない。 */
@@ -779,19 +791,21 @@ public class Keyboard extends InputMethodService {
             idleActions();
             return;
         }
-        LinearLayout slots=new LinearLayout(this);
-        GradientDrawable pill=new GradientDrawable();
-        pill.setColor(0xffd0d5df);
-        pill.setCornerRadius(dp(18));
-        slots.setBackground(pill);
-        strip.addView(slots,-2,dp(34));
-        for (int i=0;i<Board.SLOT_COUNT;i++) {
-            int slot=i;
-            boolean current=grid.slot()==slot;
-            TextView button=addChip(slots,String.valueOf(slot+1),current ? 0xffbcc1ca : 0xffd0d5df,14,dp(30),
-                    () -> { grid.selectSlot(slot); updateHeight(); refresh(); });
-            button.setContentDescription("盤面 "+(slot+1));
-            button.setSelected(current);
+        if (!isQwertyActive()) {
+            LinearLayout slots=new LinearLayout(this);
+            GradientDrawable pill=new GradientDrawable();
+            pill.setColor(0xffd0d5df);
+            pill.setCornerRadius(dp(18));
+            slots.setBackground(pill);
+            strip.addView(slots,-2,dp(34));
+            for (int i=0;i<Board.SLOT_COUNT;i++) {
+                int slot=i;
+                boolean current=grid.slot()==slot;
+                TextView button=addChip(slots,String.valueOf(slot+1),current ? 0xffbcc1ca : 0xffd0d5df,14,dp(30),
+                        () -> { grid.selectSlot(slot); updateHeight(); refresh(); });
+                button.setContentDescription("盤面 "+(slot+1));
+                button.setSelected(current);
+            }
         }
         idleActions();
     }
@@ -801,7 +815,9 @@ public class Keyboard extends InputMethodService {
                 () -> getSystemService(InputMethodManager.class).showInputMethodPicker());
         inputSwitcher.setContentDescription("入力方式を切り替える");
         closeButton=toolbarIcon("キーボードを閉じる",false,this::closeKeyboard);
-        toolbarIcon("盤面を調整",true,() -> { grid.startAdjusting(this::updateUndo); refresh(); });
+        if (!isQwertyActive()) {
+            toolbarIcon("盤面を調整",true,() -> { grid.startAdjusting(this::updateUndo); refresh(); });
+        }
     }
 
     private View toolbarIcon(String description,boolean adjust,Runnable action) {
@@ -959,9 +975,56 @@ public class Keyboard extends InputMethodService {
         strip.addView(completion,-2,dp(34));
     }
 
+    private boolean qwertyEnabled() {
+        return prefs!=null && prefs.getBoolean("qwerty",false);
+    }
+
+    private boolean isQwertyActive() {
+        return mode==1 && qwertyEnabled();
+    }
+
+    private void ensureQwertyBoard() {
+        if (qwertyBoard!=null || board==null) return;
+        qwertyBoard=new QwertyBoard(this,new QwertyBoard.Listener() {
+            @Override public void onFeedback(View view) {
+                stopForgetting();
+                feedback(view);
+            }
+            @Override public void onKey(QwertyLayout.Key key) { handleQwertyKey(key); }
+            @Override public void onSlideCursor(int delta) { move(delta,true); }
+            @Override public void onEraseProgress(View key,float startX,float currentX) {
+                float density=getResources().getDisplayMetrics().density;
+                int count=Engine.eraseCount(startX/density,currentX/density);
+                if (erasing==null && ic()!=null) {
+                    erasing="";
+                    toolbar.setVisibility(View.GONE);
+                    eraseBar.setVisibility(View.VISIBLE);
+                }
+                if (erasing!=null) {
+                    chooseErase(count);
+                    qwertyBoard.showErase(key,startX,currentX);
+                }
+            }
+            @Override public void onEraseEnd(boolean commit) {
+                String text=erasing;
+                stopErase();
+                if (commit && text!=null) erase(text);
+            }
+        });
+        qwertyBoard.setVisibility(View.GONE);
+        int height=grid.getLayoutParams()!=null ? grid.getLayoutParams().height : dp(240);
+        board.addView(qwertyBoard,board.indexOfChild(grid)+1,new LinearLayout.LayoutParams(-1,height));
+    }
+
     private void refresh() {
         if (board==null) return;
         closeSymbols();
+        boolean qwerty=isQwertyActive();
+        if (qwerty && grid.shaping) {
+            grid.reload();
+            changingHeight=false;
+        }
+        if (qwerty) ensureQwertyBoard();
         keys.forEach((id,key) -> key.setText(label(id)));
         keys.get(13).setEnabled(active());
         keys.get(13).setAlpha(active() ? 1 : .4f);
@@ -971,7 +1034,15 @@ public class Keyboard extends InputMethodService {
         closeButton=null;
         inputSwitcher=null;
         scroll.scrollTo(0,0);
-        grid.setVisibility(expanded ? View.GONE : View.VISIBLE);
+        grid.setVisibility(!expanded && !qwerty ? View.VISIBLE : View.GONE);
+        if (qwertyBoard!=null) {
+            qwertyBoard.setVisibility(!expanded && qwerty ? View.VISIBLE : View.GONE);
+            if (qwerty) {
+                qwertyBoard.pictureOpacity=grid.pictureOpacity;
+                qwertyBoard.render(QwertyLayout.keys(qwertyNumber,qwertyNumberShift,shift,active()),
+                        qwertyNumber ? 0 : shift);
+            }
+        }
         panel.setVisibility(expanded ? View.VISIBLE : View.GONE);
         boolean adjusting=!active() && grid.shaping;
         // 尋ねている間に候補が変わったら、尋ねるのをやめる
@@ -1050,6 +1121,7 @@ public class Keyboard extends InputMethodService {
         finishAll();
         symbolsOpen=true;
         grid.setVisibility(View.GONE);
+        if (qwertyBoard!=null) qwertyBoard.setVisibility(View.GONE);
         panel.setVisibility(View.GONE);
         symbolPicker.open(engine,emoji,!privateField,board.getWidth());
     }
@@ -1537,6 +1609,102 @@ public class Keyboard extends InputMethodService {
         press(id,dir,null);
     }
 
+    private void inputCharacter(char c,boolean kana,int id,int dir,KeyBoundary neighbor) {
+        if (clauseIndex>=0 || (!editing && choiceMade)) finishAll();
+        boolean alphanumeric=textField && !password && !readingField && Engine.isAsciiAlphanumeric(c);
+        // 英数字からも未確定を始める。記号だけなら、文の途中で未確定に加える
+        if (kana || alphanumeric || active()) {
+            if (shift==1) shift=0;
+            if (!active() && !privateField) {
+                context=beforeCursor();
+                learning.checkCursor(context);
+            }
+            char alternative='\0';
+            if (kana && neighbor!=null && !privateField) {
+                String near=Engine.KEYS[0][neighbor.key];
+                if (dir<near.length()) alternative=near.charAt(dir);
+            }
+            if ((alternative>='ぁ' && alternative<='ゖ') || alternative=='ー')
+                engine.insert(c,alternative,neighbor.weight);
+            else engine.insert(c);
+            compose();
+        } else {
+            if (mode!=0 || id!=11) learning.breakChain();
+            ic().commitText(String.valueOf(c),1);
+            if (shift==1) { shift=0; refresh(); }
+        }
+    }
+
+    private void handleDelete() {
+        if (active()) { engine.delete(); compose(); }
+        else { undoLearning(1); sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL); refresh(); }
+    }
+
+    private void handleSpace() {
+        if (clauseBusy) return;
+        if (editing) { editing=false; engine.cursor=engine.reading.length(); compose(); }
+        else if (active()) {
+            nano.cancel();
+            selected=(selected+1)%choices.size();
+            page=selected/PAGE_SIZE;
+            if (clauseIndex>=0) {
+                pickClause(choices.get(selected));
+            } else choiceMade=true;
+            display();
+            refresh();
+        }
+        else { learning.breakChain(); ic().commitText(" ",1); refresh(); }
+    }
+
+    private void handleEnter() {
+        if (active()) commit(editing || choiceMade);
+        else if (!sendDefaultEditorAction(true)) sendDownUpKeyEvents(KeyEvent.KEYCODE_ENTER);
+        else { learning.breakChain(); refresh(); }
+    }
+
+    private void handleQwertyKey(QwertyLayout.Key key) {
+        if (ic()==null) return;
+        stopForgetting();
+        switch (key.kind) {
+            case TEXT:
+                if (!key.text.isEmpty()) inputCharacter(key.text.charAt(0),false,-1,0,null);
+                break;
+            case SHIFT:
+                if (qwertyNumber) {
+                    qwertyNumberShift=!qwertyNumberShift;
+                } else {
+                    long now=SystemClock.uptimeMillis();
+                    shift=shift==0 ? 1 : shift==1 && now-lastShift<=300 ? 2 : 0;
+                    lastShift=now;
+                }
+                refresh();
+                break;
+            case DELETE:
+                handleDelete();
+                break;
+            case KANA:
+                if (!active()) learning.breakChain();
+                mode=0;
+                shift=0;
+                qwertyNumber=false;
+                qwertyNumberShift=false;
+                refresh();
+                break;
+            case MODE:
+                qwertyNumber=!qwertyNumber;
+                shift=0;
+                qwertyNumberShift=false;
+                refresh();
+                break;
+            case SPACE:
+                handleSpace();
+                break;
+            case ENTER:
+                handleEnter();
+                break;
+        }
+    }
+
     private void press(int id,int dir,KeyBoundary neighbor) {
         if (ic()==null || grid.shaping) return;
         stopForgetting();
@@ -1561,29 +1729,7 @@ public class Keyboard extends InputMethodService {
             char c=set.charAt(dir);
             if (shift!=0) c=Character.toUpperCase(c);
             boolean kana=mode==0 && !password && !readingField && ((c>='ぁ' && c<='ゖ') || c=='ー');
-            if (clauseIndex>=0 || (!editing && choiceMade)) finishAll();
-            boolean alphanumeric=textField && !password && !readingField && Engine.isAsciiAlphanumeric(c);
-            // 英数字からも未確定を始める。記号だけなら、文の途中で未確定に加える
-            if (kana || alphanumeric || active()) {
-                if (shift==1) shift=0;
-                if (!active() && !privateField) {
-                    context=beforeCursor();
-                    learning.checkCursor(context);
-                }
-                char alternative='\0';
-                if (kana && neighbor!=null && !privateField) {
-                    String near=Engine.KEYS[0][neighbor.key];
-                    if (dir<near.length()) alternative=near.charAt(dir);
-                }
-                if ((alternative>='ぁ' && alternative<='ゖ') || alternative=='ー')
-                    engine.insert(c,alternative,neighbor.weight);
-                else engine.insert(c);
-                compose();
-            } else {
-                if (mode!=0 || id!=11) learning.breakChain();
-                ic().commitText(String.valueOf(c),1);
-                if (shift==1) { shift=0; refresh(); }
-            }
+            inputCharacter(c,kana,id,dir,neighbor);
             return;
         }
         switch (id) {
@@ -1593,6 +1739,8 @@ public class Keyboard extends InputMethodService {
                 if (!active()) learning.breakChain();
                 mode=target;
                 shift=0;
+                qwertyNumber=false;
+                qwertyNumberShift=false;
                 refresh();
                 break;
             case 13:
@@ -1600,32 +1748,13 @@ public class Keyboard extends InputMethodService {
                 break;
             case 14: openSymbols(true); break;
             case 15: openSymbols(false); break;
-            case 16:
-                if (active()) { engine.delete(); compose(); }
-                else { undoLearning(1); sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL); refresh(); }
-                break;
+            case 16: handleDelete(); break;
             case 17:
                 if (dir==1 || dir==3) { move(dir==1 ? -1 : 1,true); break; }
-                if (clauseBusy) break;
-                if (editing) { editing=false; engine.cursor=engine.reading.length(); compose(); }
-                else if (active()) {
-                    nano.cancel();
-                    selected=(selected+1)%choices.size();
-                    page=selected/PAGE_SIZE;
-                    if (clauseIndex>=0) {
-                        pickClause(choices.get(selected));
-                    } else choiceMade=true;
-                    display();
-                    refresh();
-                }
-                else { learning.breakChain(); ic().commitText(" ",1); refresh(); }
+                handleSpace();
                 break;
             case 18: case 19: move(id==18 ? -1 : 1,false); break;
-            case 20:
-                if (active()) commit(editing || choiceMade);
-                else if (!sendDefaultEditorAction(true)) sendDownUpKeyEvents(KeyEvent.KEYCODE_ENTER);
-                else { learning.breakChain(); refresh(); }
-                break;
+            case 20: handleEnter(); break;
         }
     }
 }
