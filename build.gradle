@@ -1,13 +1,20 @@
 plugins { id 'com.android.application' version '8.12.1' }
 
+def iosProject = providers.fileContents(layout.projectDirectory.file('../src-ios/project.yml')).asText.get()
+def releaseVersion = iosProject =~ /(?m)^[ \t]+MARKETING_VERSION:[ \t]*"([0-9]+\.[0-9]+\.[0-9]+)"[ \t]*\r?$/
+def releaseBuild = iosProject =~ /(?m)^[ \t]+CURRENT_PROJECT_VERSION:[ \t]*"([0-9]+)"[ \t]*\r?$/
+if (!releaseVersion.find() || !releaseBuild.find()) {
+    throw new GradleException('Missing release version or build number in ../src-ios/project.yml')
+}
+
 android {
     namespace 'jp.tenari.flick'
     compileSdk 36
     defaultConfig {
         minSdk 26
         targetSdk 36
-        versionCode 2
-        versionName '0.2'
+        versionCode releaseBuild.group(1).toInteger()
+        versionName releaseVersion.group(1)
     }
     sourceSets.main.assets.srcDir layout.buildDirectory.dir('dictionary')
     sourceSets.main.jniLibs.srcDir layout.buildDirectory.dir('native')

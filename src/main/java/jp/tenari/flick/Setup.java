@@ -105,7 +105,14 @@ public class Setup extends Activity {
         try {
             PackageInfo info=getPackageManager().getPackageInfo(getPackageName(),0);
             long code=Build.VERSION.SDK_INT>=28 ? info.getLongVersionCode() : info.versionCode;
-            title("バージョン "+info.versionName+"（ビルド "+code+"）",14);
+            String version="バージョン "+info.versionName+"（ビルド "+code+"）";
+            try {
+                String id=ApkBuildId.from(getApplicationInfo().sourceDir,getApplicationInfo().splitSourceDirs);
+                version+="\nAPK ID: "+id;
+            } catch (IOException ignored) {
+                // APK の情報が読めない場合も、パッケージのバージョンは表示する。
+            }
+            title(version,14);
         } catch (PackageManager.NameNotFoundException ignored) {
         }
     }

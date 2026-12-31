@@ -50,6 +50,8 @@ iOS版と同じ mitsume-v1-nano を端末内で実行し、日本語を打つと
 
 Windows x64、PowerShell 7.3以降、Rust（rustup と MSVC ビルド環境）、JDK 17、Android SDK 36、Build Tools 35.0.0、Python 3 を用意する。SDK の場所は ANDROID_HOME、Python の実行ファイルは必要なら PYTHON に指定する。src-ios を隣に置いたまま、このディレクトリで実行する。
 
+Android と iOS のバージョンとビルド番号は隣の `src-ios/project.yml` で管理する。配布時はビルド番号を増やす。設定画面の APK ID で、同じバージョン番号で作った APK も内容が違えば見分けられる。
+
 ```powershell
 .\native.ps1
 .\gradlew.bat assembleDebug testDebugUnitTest lintDebug
