@@ -13,6 +13,56 @@ final class ReadingCorrections {
 
     final List<Learning.Word> likely=new ArrayList<>(), others=new ArrayList<>();
 
+    /** 付け忘れた印の数。打った印と辞書の印が違うときは不一致。 */
+    static int omissions(String typed,int start,int length,String reading) {
+        int omitted=0;
+        for (int i=0;i<length;i++) {
+            char key=typed.charAt(start+i), wanted=reading.charAt(i);
+            if (key==wanted) continue;
+            if (key!=Engine.baseKana(wanted)) return -1;
+            omitted++;
+        }
+        return omitted;
+    }
+
+    private static List<Learning.Word> dictionaryMatches(Engine engine,String typed,String suffix) {
+        StringBuilder base=new StringBuilder(typed.length());
+        for (int i=0;i<typed.length();i++) base.append(Engine.baseKana(typed.charAt(i)));
+        List<Learning.Word> found=new ArrayList<>();
+        for (String row:engine.lookup("#base."+base)) {
+            int split=row.indexOf(SEPARATOR);
+            if (split!=typed.length()) continue;
+            String reading=row.substring(0,split), text=row.substring(split+1);
+            if (omissions(typed,0,typed.length(),reading)<=0) continue;
+            if (!suffix.isEmpty() && !(reading.endsWith("っ") && text.endsWith("っ"))) continue;
+            found.add(new Learning.Word(reading+suffix,text+suffix,text+suffix,false,false));
+        }
+        found.sort(Comparator.comparingInt(word -> omissions(typed,0,typed.length(),word.reading)));
+        return found;
+    }
+
+    static ReadingCorrections forConversion(Engine engine,Learning learning,String typed,String converted) {
+        ReadingCorrections existing=find(engine,typed,converted);
+        ReadingCorrections result=new ReadingCorrections();
+        result.likely.addAll(learning.wholeCorrections(typed));
+        result.likely.addAll(existing.likely);
+
+        List<Learning.Word> matches=dictionaryMatches(engine,typed,"");
+        if (typed.length()>2 && (typed.endsWith("て") || typed.endsWith("た")))
+            matches.addAll(dictionaryMatches(engine,typed.substring(0,typed.length()-1),typed.substring(typed.length()-1)));
+        Set<String> seenReadings=new HashSet<>(), seenTexts=new HashSet<>();
+        for (Learning.Word word:result.likely) seenTexts.add(word.text);
+        for (Learning.Word word:existing.others) seenTexts.add(word.text);
+        int count=0;
+        for (Learning.Word word:matches) {
+            if (!seenTexts.add(word.text) || !seenReadings.add(word.reading)) continue;
+            result.likely.add(word);
+            if (++count==3) break;
+        }
+        result.others.addAll(existing.others);
+        return result;
+    }
+
     static final class ClauseMatch {
         final int start,end;
         final Learning.Word word;

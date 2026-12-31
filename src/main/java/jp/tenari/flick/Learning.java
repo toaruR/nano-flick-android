@@ -375,14 +375,17 @@ final class Learning {
 
     private static int match(String typed,int start,int length,String reading) {
         if (length==0 || length>reading.length()) return 0;
-        boolean loose=false;
-        for (int i=0;i<length;i++) {
-            char key=typed.charAt(start+i), wanted=reading.charAt(i);
-            if (key==wanted) continue;
-            if (key!=Engine.baseKana(wanted)) return 0;
-            loose=true;
+        int omitted=ReadingCorrections.omissions(typed,start,length,reading);
+        if (omitted<0) return 0;
+        return omitted>0 ? 2 : length<reading.length() ? 1 : 0;
+    }
+
+    List<Word> wholeCorrections(String typed) {
+        List<Word> found=new ArrayList<>();
+        for (Word word:matches(typed)) {
+            if (word.reading.length()==typed.length()) found.add(word);
         }
-        return loose ? 2 : length<reading.length() ? 1 : 0;
+        return found;
     }
 
     /** 文中の語は、印を付けずに読みを打ち終えたときだけ直す。 */

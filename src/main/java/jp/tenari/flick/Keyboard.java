@@ -1085,7 +1085,7 @@ public class Keyboard extends InputMethodService {
         choices=ranked(word,rawChoices);
         readingCorrections=Collections.emptyMap();
         if (privateField || editing || word.length()>80) return;
-        ReadingCorrections found=ReadingCorrections.find(engine,word,choices.get(0));
+        ReadingCorrections found=ReadingCorrections.forConversion(engine,learning,word,choices.get(0));
         found.likely.addAll(clauseCorrections);
         int afterRegistered=Math.min(choices.size(),userDictionary.predictionPosition(word,choices));
         readingCorrections=found.addTo(choices,afterRegistered);

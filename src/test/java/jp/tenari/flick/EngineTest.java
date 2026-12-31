@@ -13,6 +13,34 @@ public class EngineTest {
     }
     @Before public void reset() { e.clear(); }
 
+    @Test public void conversionOffersDictionaryCorrectionsForOmittedMarks() {
+        Learning learning=new Learning();
+        assertConversionCorrection(learning,"つくつて","つくって","作って");
+        assertConversionCorrection(learning,"かつこう","がっこう","学校");
+        assertTrue(ReadingCorrections.forConversion(e,learning,"ぱつこう","ぱつこう").likely.stream()
+                .noneMatch(word -> word.text.equals("学校")));
+    }
+
+    @Test public void conversionOffersLongLearnedCorrectionAndKeepsItsSource() {
+        Learning learning=new Learning();
+        String typed="ちゆつはちやつふす", reading="ちゅっぱちゃっぷす", text="チュッパチャップス";
+        assertTrue(learning.wholeCorrections(typed).isEmpty());
+        learning.commit(reading,text,text,true,false,Collections.emptyList());
+        Learning.Word corrected=assertConversionCorrection(learning,typed,reading,text);
+        assertNotNull(learning.learnedWord(text,corrected));
+    }
+
+    private Learning.Word assertConversionCorrection(Learning learning,String typed,String reading,String text) {
+        List<String> choices=new ArrayList<>(Arrays.asList("通常候補",typed));
+        Learning.Word corrected=ReadingCorrections.forConversion(e,learning,typed,choices.get(0))
+                .addTo(choices,1).get(text);
+        assertNotNull(choices.toString(),corrected);
+        assertEquals(reading,corrected.reading);
+        assertEquals("通常候補",choices.get(0));
+        assertTrue(choices.contains(typed));
+        return corrected;
+    }
+
     @Test public void flick() {
         int[][] pts={{4,3},{-20,1},{0,-20},{20,-2},{1,20}};
         for(int i=0;i<5;i++) assertEquals(i,Engine.direction(pts[i][0],pts[i][1],16));

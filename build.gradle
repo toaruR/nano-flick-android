@@ -18,6 +18,7 @@ dependencies { testImplementation 'junit:junit:4.13.2' }
 
 def generateDictionary = tasks.register('generateDictionary', Exec) {
     inputs.files('dictionary.py', '../src-ios/Dictionaries', '../src-ios/App/Licenses', '../src-ios/LICENSE')
+    inputs.file layout.buildDirectory.file('model/lexicon.dict')
     outputs.dir layout.buildDirectory.dir('dictionary')
     commandLine(System.getenv('PYTHON') ?: 'python', 'dictionary.py')
 }
