@@ -63,6 +63,7 @@ public class Keyboard extends InputMethodService {
     private final ArrayDeque<ClauseAction> clauseActions=new ArrayDeque<>();
     private int clauseIndex=-1;
     private int composingStart=-1;
+    private boolean textField;
     private long lastShift;
     private boolean privateField, password, readingField, editing;
     private String word = "";
@@ -131,6 +132,7 @@ public class Keyboard extends InputMethodService {
         if (!restarting) learning.breakChain();
         shift = 0;
         int type = info.inputType & InputType.TYPE_MASK_CLASS;
+        textField = type == InputType.TYPE_CLASS_TEXT;
         int variant = info.inputType & InputType.TYPE_MASK_VARIATION;
         password = type == InputType.TYPE_CLASS_NUMBER && variant == InputType.TYPE_NUMBER_VARIATION_PASSWORD
             || type == InputType.TYPE_CLASS_TEXT && (variant == 128 || variant == 144 || variant == 224);
@@ -1532,8 +1534,9 @@ public class Keyboard extends InputMethodService {
             if (shift!=0) c=Character.toUpperCase(c);
             boolean kana=mode==0 && !password && !readingField && ((c>='ぁ' && c<='ゖ') || c=='ー');
             if (clauseIndex>=0 || (!editing && choiceMade)) finishAll();
-            // 記号と英数字は、文の途中なら未確定に加える。未確定がなければそのまま入れる
-            if (kana || active()) {
+            boolean alphanumeric=textField && !password && !readingField && Engine.isAsciiAlphanumeric(c);
+            // 英数字からも未確定を始める。記号だけなら、文の途中で未確定に加える
+            if (kana || alphanumeric || active()) {
                 if (shift==1) shift=0;
                 if (!active() && !privateField) {
                     context=beforeCursor();

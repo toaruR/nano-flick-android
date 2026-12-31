@@ -14,7 +14,6 @@ final class Engine implements Closeable {
     };
     private static final String[] CYCLES = ("あぁ いぃ うぅゔ えぇ おぉ かが きぎ くぐ けげ こご " +
         "さざ しじ すず せぜ そぞ ただ ちぢ つっづ てで とど はばぱ ひびぴ ふぶぷ へべぺ ほぼぽ やゃ ゆゅ よょ").split(" ");
-
     private static final char[] BASE_KANA = new char['ゖ' - 'ぁ' + 1];
     static {
         for (int i = 0; i < BASE_KANA.length; i++) BASE_KANA[i] = (char) ('ぁ' + i);
@@ -30,6 +29,21 @@ final class Engine implements Closeable {
     static char baseKana(char wanted) {
         if (wanted >= 'ぁ' && wanted <= 'ゖ') return BASE_KANA[wanted - 'ぁ'];
         return wanted;
+    }
+
+    static boolean isAsciiAlphanumeric(char c) {
+        return c>='0' && c<='9' || c>='A' && c<='Z' || c>='a' && c<='z';
+    }
+
+    /** 数字配列で打った月は、変換器が使えないときも候補に出す。 */
+    private static List<String> monthOptions(String reading) {
+        String suffix=reading.endsWith("がつ") ? "がつ" : "月";
+        if (!reading.endsWith(suffix)) return Collections.emptyList();
+        String digits=reading.substring(0,reading.length()-suffix.length());
+        String[] kanji={"一","二","三","四","五","六","七","八","九","十","十一","十二"};
+        for (int i=0;i<kanji.length;i++)
+            if (digits.equals(Integer.toString(i+1))) return Arrays.asList(digits+"月",kanji[i]+"月");
+        return Collections.emptyList();
     }
 
     static int direction(float x, float y, float threshold) {
@@ -196,10 +210,10 @@ final class Engine implements Closeable {
         }
     }
 
-
     List<String> candidates(String key, Map<String,?> memory) {
         LinkedHashSet<String> items = new LinkedHashSet<>();
         if (memory.containsKey(key)) items.add((String)memory.get(key));
+        items.addAll(monthOptions(key));
         List<String> found = lookup(key);
         if (key.length()>1 && !found.isEmpty()) items.add(found.get(0));
         items.add(key);
@@ -213,7 +227,8 @@ final class Engine implements Closeable {
     static List<String> merge(String key,Map<String,?> memory,String[] ai,List<String> fallback) {
         LinkedHashSet<String> items=new LinkedHashSet<>();
         if (memory.containsKey(key)) items.add((String)memory.get(key));
-        if (key.length()==1) items.add(key);
+        items.addAll(monthOptions(key));
+        if (key.chars().allMatch(c -> isAsciiAlphanumeric((char)c)) || key.length()==1) items.add(key);
         for (String text:keepLiterals(key,ai)) if (!text.isEmpty()) items.add(text);
         items.addAll(fallback);
         return new ArrayList<>(items);

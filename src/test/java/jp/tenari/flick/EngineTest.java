@@ -200,6 +200,19 @@ public class EngineTest {
         assertTrue(e.lookup("unknown").isEmpty());
     }
 
+    @Test public void monthCandidatesWorkWithAndWithoutTheModel() {
+        for (char c:"12がつ".toCharArray()) e.insert(c);
+        String reading=e.reading.toString();
+        List<String> fallback=e.candidates(reading,Collections.emptyMap());
+        assertEquals(Arrays.asList("12月","十二月"),fallback.subList(0,2));
+        List<String> merged=Engine.merge(reading,Collections.emptyMap(),new String[]{"十二月"},fallback);
+        assertEquals(Arrays.asList("12月","十二月"),merged.subList(0,2));
+        assertTrue(e.candidates("12月",Collections.emptyMap()).contains("十二月"));
+        assertFalse(e.candidates("13がつ",Collections.emptyMap()).contains("十三月"));
+        assertEquals("ABC",Engine.merge("ABC",Collections.emptyMap(),new String[]{"ABC社"},
+                Collections.singletonList("ABC")).get(0));
+    }
+
     @Test public void bundledReadingCorrectionsKeepTheOriginalFirstCandidate() {
         ReadingCorrections found=ReadingCorrections.find(e,"がつこう","月光");
         List<String> choices=new ArrayList<>(Arrays.asList("月光","がつこう","ガツコウ"));
