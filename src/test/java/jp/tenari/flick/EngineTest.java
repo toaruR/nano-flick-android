@@ -1,6 +1,6 @@
 package jp.tenari.flick;
 
-import java.nio.ByteBuffer;
+import java.io.File;
 import java.nio.file.*;
 import java.util.*;
 import org.junit.*;
@@ -8,8 +8,15 @@ import static org.junit.Assert.*;
 
 public class EngineTest {
     static Engine e;
+    static File indexFile;
     @BeforeClass public static void load() throws Exception {
-        e=new Engine(ByteBuffer.wrap(Files.readAllBytes(Paths.get("build/dictionary/words.mmap"))));
+        BlockDictionary dict=BlockDictionary.open(Paths.get("build/dictionary/words.mmap"));
+        e=new Engine(dict);
+        indexFile=new File("build/tmp/test-reading-index",ReadingIndex.FILE_NAME);
+        e.buildAndAttachReadingIndex(new File("build/model/lexicon.dict"),indexFile);
+    }
+    @AfterClass public static void close() throws Exception {
+        if (e!=null) e.close();
     }
     @Before public void reset() { e.clear(); }
 
@@ -28,6 +35,39 @@ public class EngineTest {
         learning.commit(reading,text,text,true,false,Collections.emptyList());
         Learning.Word corrected=assertConversionCorrection(learning,typed,reading,text);
         assertNotNull(learning.learnedWord(text,corrected));
+    }
+
+    @Test public void compactReadingIndexMatchesBundledCorrectionsTable() throws Exception {
+        Path correctionsPath=Paths.get("../src-ios/Dictionaries/lookup/corrections.tsv.gz");
+        Map<String,List<String>> expected=new LinkedHashMap<>();
+        try (java.io.BufferedReader reader=new java.io.BufferedReader(new java.io.InputStreamReader(
+                new java.util.zip.GZIPInputStream(Files.newInputStream(correctionsPath)),
+                java.nio.charset.StandardCharsets.UTF_8))) {
+            String line;
+            while ((line=reader.readLine())!=null) {
+                String[] parts=line.split("\t",-1);
+                expected.computeIfAbsent(parts[0],k -> new ArrayList<>())
+                        .add(parts[1]+"\t"+parts[2]+"\t"+parts[3]);
+            }
+        }
+        int checked=0;
+        int i=0;
+        for (Map.Entry<String,List<String>> entry:expected.entrySet()) {
+            // Check every 100th entry (~946 entries) plus key edge cases.
+            if (i++%100!=0 && !entry.getKey().equals("あいびーしーしー") && !entry.getKey().equals("きよう")) continue;
+            ReadingCorrections got=e.readingCorrections(entry.getKey(),"");
+            List<String> actual=new ArrayList<>();
+            for (Learning.Word w:got.likely) actual.add(w.reading+"\t"+w.text+"\t");
+            for (Learning.Word w:got.others) actual.add(w.reading+"\t"+w.text+"\t*");
+            assertEquals("Mismatch for "+entry.getKey(),entry.getValue(),actual);
+            checked++;
+        }
+        assertTrue("Expected >900 checked entries, got "+checked,checked>900);
+        // Compact sizes check
+        long wordsSize=Files.size(Paths.get("build/dictionary/words.mmap"));
+        long idxSize=indexFile.length();
+        assertTrue("words.mmap too large: "+wordsSize,wordsSize<4_000_000L);
+        assertTrue("reading-base-v1.idx too large: "+idxSize,idxSize<4_000_000L);
     }
 
     private Learning.Word assertConversionCorrection(Learning learning,String typed,String reading,String text) {

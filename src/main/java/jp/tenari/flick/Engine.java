@@ -1,10 +1,11 @@
 package jp.tenari.flick;
 
-import java.nio.ByteBuffer;
-import java.nio.charset.StandardCharsets;
+import java.io.Closeable;
+import java.io.File;
+import java.io.IOException;
 import java.util.*;
 
-final class Engine {
+final class Engine implements Closeable {
     static final String[][] KEYS = {
         {"あいうえお","かきくけこ","さしすせそ","たちつてと","なにぬねの","はひふへほ",
          "まみむめも","や「ゆ」よ","らりるれろ","","わをんー〜","、。？！…"},
@@ -14,8 +15,20 @@ final class Engine {
     private static final String[] CYCLES = ("あぁ いぃ うぅゔ えぇ おぉ かが きぎ くぐ けげ こご " +
         "さざ しじ すず せぜ そぞ ただ ちぢ つっづ てで とど はばぱ ひびぴ ふぶぷ へべぺ ほぼぽ やゃ ゆゅ よょ").split(" ");
 
+    private static final char[] BASE_KANA = new char['ゖ' - 'ぁ' + 1];
+    static {
+        for (int i = 0; i < BASE_KANA.length; i++) BASE_KANA[i] = (char) ('ぁ' + i);
+        for (String cycle : CYCLES) {
+            char base = cycle.charAt(0);
+            for (int i = 0; i < cycle.length(); i++) {
+                char c = cycle.charAt(i);
+                if (c >= 'ぁ' && c <= 'ゖ') BASE_KANA[c - 'ぁ'] = base;
+            }
+        }
+    }
+
     static char baseKana(char wanted) {
-        for (String cycle:CYCLES) if (cycle.indexOf(wanted)>=0) return cycle.charAt(0);
+        if (wanted >= 'ぁ' && wanted <= 'ゖ') return BASE_KANA[wanted - 'ぁ'];
         return wanted;
     }
 
@@ -123,26 +136,66 @@ final class Engine {
         alternates.set(at,null);
     }
 
-    private final ByteBuffer data;
-    Engine(ByteBuffer data) { this.data = data; }
+    private final BlockDictionary dictionary;
+    private volatile ReadingIndex readingIndex;
+    private boolean closed;
+
+    Engine(BlockDictionary dictionary) { this.dictionary = dictionary; }
+
+    boolean hasReadingIndex() { return readingIndex != null; }
+
+    synchronized boolean tryAttachReadingIndex(File lexiconFile, File indexFile) {
+        if (closed || readingIndex != null) return readingIndex != null;
+        ReadingIndex idx = ReadingIndex.openIfValid(dictionary, lexiconFile, indexFile);
+        if (idx != null) readingIndex = idx;
+        return idx != null;
+    }
+
+    void buildAndAttachReadingIndex(File lexiconFile, File indexFile) {
+        if (closed || readingIndex != null || !lexiconFile.isFile()) return;
+        try {
+            ReadingIndex idx = ReadingIndex.openOrBuild(dictionary, lexiconFile, indexFile);
+            synchronized (this) {
+                if (closed || readingIndex != null) {
+                    idx.close();
+                } else {
+                    readingIndex = idx;
+                }
+            }
+        } catch (IOException e) {
+            // 起動直後の中断や権限異常時は既存変換のみで継続する
+        }
+    }
 
     List<String> lookup(String key) {
-        int low = 0, high = data.getInt(0);
-        while (low < high) {
-            int mid = (low + high) >>> 1;
-            int start = data.getInt(4*(mid+1)), end = data.getInt(4*(mid+2));
-            byte[] bytes = new byte[end-start];
-            data.position(start);
-            data.get(bytes);
-            String record = new String(bytes, StandardCharsets.UTF_8);
-            int tab = record.indexOf('\t');
-            int cmp = key.compareTo(record.substring(0,tab));
-            if (cmp == 0) return Arrays.asList(record.substring(tab+1).split("\t"));
-            if (cmp < 0) high = mid;
-            else low = mid+1;
-        }
-        return Collections.emptyList();
+        return dictionary.lookup(key);
     }
+
+    List<Learning.Word> baseCorrections(String typed, String suffix) {
+        ReadingIndex idx = readingIndex;
+        return idx == null ? Collections.emptyList() : idx.baseMatches(typed, suffix);
+    }
+
+    ReadingCorrections readingCorrections(String typed, String suffix) {
+        ReadingIndex idx = readingIndex;
+        return idx == null ? new ReadingCorrections() : idx.correctionRows(typed, suffix);
+    }
+
+    @Override public void close() throws IOException {
+        ReadingIndex idx;
+        synchronized (this) {
+            if (closed) return;
+            closed = true;
+            idx = readingIndex;
+            readingIndex = null;
+        }
+        try {
+            if (idx != null) idx.close();
+        } finally {
+            dictionary.close();
+        }
+    }
+
 
     List<String> candidates(String key, Map<String,?> memory) {
         LinkedHashSet<String> items = new LinkedHashSet<>();

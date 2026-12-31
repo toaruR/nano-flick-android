@@ -9,6 +9,7 @@ import java.util.function.Consumer;
 import static java.nio.charset.StandardCharsets.UTF_8;
 
 final class Nano {
+    static final String MODEL_DIR = "nano-1033a602";
     private static native long open(byte[] path);
     private static native byte[] convert(long handle, byte[] context, byte[] reading, boolean reset);
     private static native void close(long handle);
@@ -36,10 +37,14 @@ final class Nano {
     private String previous;
 
     Nano(Context app) {
+        this(app, null);
+    }
+
+    Nano(Context app, Consumer<File> onLexiconReady) {
         worker.execute(() -> {
             try {
                 System.loadLibrary("nano");
-                File dir = new File(app.getNoBackupFilesDir(),"nano-1033a602");
+                File dir = new File(app.getNoBackupFilesDir(), MODEL_DIR);
                 if (!dir.isDirectory() && !dir.mkdirs()) throw new IOException();
                 for (String name : new String[]{"config.json","model.safetensors","lexicon.dict","vocab.json"}) {
                     File dest = new File(dir,name);
@@ -53,6 +58,7 @@ final class Nano {
                     }
                     if (!tmp.renameTo(dest)) throw new IOException();
                 }
+                if (onLexiconReady != null) onLexiconReady.accept(new File(dir, "lexicon.dict"));
                 handle=open(dir.getAbsolutePath().getBytes(UTF_8));
             } catch (IOException | LinkageError e) {
                 android.util.Log.w("Nano","Model unavailable",e);
@@ -155,10 +161,17 @@ final class Nano {
     }
 
     void destroy() {
+        destroy(null);
+    }
+
+    void destroy(Closeable afterClose) {
         cancel();
         worker.execute(() -> {
             if (clauses!=0) freeClauses(clauses);
             if (handle!=0) close(handle);
+            if (afterClose!=null) {
+                try { afterClose.close(); } catch (IOException ignored) {}
+            }
         });
         worker.shutdown();
     }

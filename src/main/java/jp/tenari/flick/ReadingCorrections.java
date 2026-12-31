@@ -4,7 +4,6 @@ import java.util.*;
 
 /** 打った読みの訂正候補。かなの入力と先頭の変換はそのまま使う。 */
 final class ReadingCorrections {
-    private static final char SEPARATOR='\u001f';
     private static final int MIN_TAIL=3, MAX_TAILS=2;
     // 読みの訂正表を作るときの最長の長さ。
     private static final int MAX_WORD=12;
@@ -26,19 +25,7 @@ final class ReadingCorrections {
     }
 
     private static List<Learning.Word> dictionaryMatches(Engine engine,String typed,String suffix) {
-        StringBuilder base=new StringBuilder(typed.length());
-        for (int i=0;i<typed.length();i++) base.append(Engine.baseKana(typed.charAt(i)));
-        List<Learning.Word> found=new ArrayList<>();
-        for (String row:engine.lookup("#base."+base)) {
-            int split=row.indexOf(SEPARATOR);
-            if (split!=typed.length()) continue;
-            String reading=row.substring(0,split), text=row.substring(split+1);
-            if (omissions(typed,0,typed.length(),reading)<=0) continue;
-            if (!suffix.isEmpty() && !(reading.endsWith("っ") && text.endsWith("っ"))) continue;
-            found.add(new Learning.Word(reading+suffix,text+suffix,text+suffix,false,false));
-        }
-        found.sort(Comparator.comparingInt(word -> omissions(typed,0,typed.length(),word.reading)));
-        return found;
+        return engine.baseCorrections(typed,suffix);
     }
 
     static ReadingCorrections forConversion(Engine engine,Learning learning,String typed,String converted) {
@@ -47,7 +34,7 @@ final class ReadingCorrections {
         result.likely.addAll(learning.wholeCorrections(typed));
         result.likely.addAll(existing.likely);
 
-        List<Learning.Word> matches=dictionaryMatches(engine,typed,"");
+        List<Learning.Word> matches=new ArrayList<>(dictionaryMatches(engine,typed,""));
         if (typed.length()>2 && (typed.endsWith("て") || typed.endsWith("た")))
             matches.addAll(dictionaryMatches(engine,typed.substring(0,typed.length()-1),typed.substring(typed.length()-1)));
         Set<String> seenReadings=new HashSet<>(), seenTexts=new HashSet<>();
@@ -196,15 +183,7 @@ final class ReadingCorrections {
     }
 
     private static ReadingCorrections rows(Engine engine,String typed,String suffix) {
-        ReadingCorrections result=new ReadingCorrections();
-        for (String row:engine.lookup("#reading."+typed)) {
-            int first=row.indexOf(SEPARATOR), last=row.lastIndexOf(SEPARATOR);
-            if (first<=0 || last<=first+1) continue;
-            String reading=row.substring(0,first)+suffix, text=row.substring(first+1,last)+suffix;
-            List<Learning.Word> list=row.endsWith("*") ? result.others : result.likely;
-            list.add(new Learning.Word(reading,text,text,false,false));
-        }
-        return result;
+        return engine.readingCorrections(typed,suffix);
     }
 
     private static List<Learning.Word> tail(Engine engine,String typed) {

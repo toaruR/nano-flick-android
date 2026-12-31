@@ -80,15 +80,26 @@ public class Keyboard extends InputMethodService {
 
     @Override public void onCreate() {
         super.onCreate();
-        nano=new Nano(getApplicationContext());
         prefs = getSharedPreferences("settings",0);
         learning = Learning.get(this);
         userDictionary = new UserDictionary(this);
-        try (AssetFileDescriptor fd = getAssets().openFd("words.mmap");
-             FileInputStream input = fd.createInputStream()) {
-            engine = new Engine(input.getChannel().map(FileChannel.MapMode.READ_ONLY,
-                    fd.getStartOffset(), fd.getLength()));
+        try {
+            AssetFileDescriptor fd = getAssets().openFd("words.mmap");
+            FileInputStream input = fd.createInputStream();
+            try {
+                engine = new Engine(BlockDictionary.open(input.getChannel(), fd.getStartOffset(), fd.getLength(), input));
+            } catch (IOException | RuntimeException e) {
+                try { input.close(); } catch (IOException ignored) {}
+                throw e;
+            }
         } catch (IOException e) { throw new IllegalStateException(e); }
+        File modelDir = new File(getApplicationContext().getNoBackupFilesDir(), Nano.MODEL_DIR);
+        engine.tryAttachReadingIndex(new File(modelDir, "lexicon.dict"), new File(modelDir, ReadingIndex.FILE_NAME));
+        nano = new Nano(getApplicationContext(), lexicon -> {
+            if (!engine.hasReadingIndex()) {
+                engine.buildAndAttachReadingIndex(lexicon, new File(lexicon.getParentFile(), ReadingIndex.FILE_NAME));
+            }
+        });
     }
 
     private int dp(int n) { return Math.round(n * getResources().getDisplayMetrics().density); }
@@ -1033,7 +1044,7 @@ public class Keyboard extends InputMethodService {
 
     @Override public void onDestroy() {
         stopWatchingNavigation();
-        nano.destroy();
+        nano.destroy(engine);
         board=null;
         super.onDestroy();
     }
