@@ -664,7 +664,7 @@ public class Keyboard extends InputMethodService {
             for (Learning.Word p:userDictionary.predictions(word,choices.get(0),choices)) {
                 if (p.text.equals(candidate.text)) return true;
             }
-            for (Learning.Word p:learning.predictions(word,choices.get(0))) {
+            for (Learning.Word p:learning.predictions(word,choices.get(0),context)) {
                 if (p.text.equals(candidate.text)) return true;
             }
         }
@@ -971,7 +971,7 @@ public class Keyboard extends InputMethodService {
                     shown.add(prediction.text);
                     addPrediction(prediction,true);
                 }
-                for (Learning.Word prediction:learning.predictions(word,choices.get(0))) {
+                for (Learning.Word prediction:learning.predictions(word,choices.get(0),context)) {
                     if (shown.add(prediction.text)) addPrediction(prediction,false);
                 }
             }
@@ -1341,6 +1341,7 @@ public class Keyboard extends InputMethodService {
     private void record(String reading,String text,String plain,boolean picked,List<Learning.Word> parts) {
         if (privateField || reading.isEmpty()) return;
         Learning.Commit commit=learning.commit(reading,text,plain,picked,continuationEnabled(),parts);
+        learning.useDomains(reading,text,context);
         if (parts.isEmpty() && reading.length()>=3 && reading.length()<=Learning.MAX_READING) {
             int stamp=learning.generation();
             nano.splitClauses(context,reading,text,false,segments -> {
@@ -1657,7 +1658,7 @@ public class Keyboard extends InputMethodService {
         if (clauseIndex>=0 || (!editing && choiceMade)) finishAll();
         boolean alphanumeric=textField && !password && !readingField && Engine.isAsciiAlphanumeric(c);
         // 英数字からも未確定を始める。記号だけなら、文の途中で未確定に加える
-        if (kana || alphanumeric || active()) {
+        if (kana || alphanumeric || active() || startsDomain(c)) {
             if (shift==1) shift=0;
             if (!active() && !privateField) {
                 context=beforeCursor();
@@ -1677,6 +1678,11 @@ public class Keyboard extends InputMethodService {
             ic().commitText(String.valueOf(c),1);
             if (shift==1) { shift=0; refresh(); }
         }
+    }
+
+    /** 先に確定した名前に続く「@」。ドメインの候補を出せるように、未確定を始める。 */
+    private boolean startsDomain(char c) {
+        return c=='@' && textField && !privateField && !readingField && MailDomain.endsWithName(beforeCursor());
     }
 
     private void handleDelete() {

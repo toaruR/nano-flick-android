@@ -228,7 +228,9 @@ final class Engine implements Closeable {
         LinkedHashSet<String> items=new LinkedHashSet<>();
         if (memory.containsKey(key)) items.add((String)memory.get(key));
         items.addAll(monthOptions(key));
-        if (key.chars().allMatch(c -> isAsciiAlphanumeric((char)c)) || key.length()==1) items.add(key);
+        // アドレスは、変換器が書き足したものより打ったとおりを先にする
+        if (key.chars().allMatch(c -> isAsciiAlphanumeric((char)c)) || key.length()==1 ||
+                MailDomain.isPlainAddress(key)) items.add(key);
         for (String text:keepLiterals(key,ai)) if (!text.isEmpty()) items.add(text);
         items.addAll(fallback);
         return new ArrayList<>(items);

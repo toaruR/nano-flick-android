@@ -56,7 +56,7 @@ final class QwertyLayout {
     static List<Key> keys(boolean numberMode, boolean numberShift, int alphaShift, boolean composing) {
         String[][] rows = !numberMode ? ALPHA_ROWS : (numberShift ? SYMBOL_ROWS : NUMBER_ROWS);
         boolean upper = !numberMode && alphaShift != 0;
-        List<Key> out = new ArrayList<>(34);
+        List<Key> out = new ArrayList<>(35);
 
         for (int i = 0; i < rows[0].length; i++) {
             String value = upper ? rows[0][i].toUpperCase(Locale.ROOT) : rows[0][i];
@@ -81,7 +81,9 @@ final class QwertyLayout {
 
         out.add(new Key(0f, 3, 1.5f, "あいう", "", "かな", Kind.KANA));
         out.add(new Key(1.5f, 3, 1.5f, numberMode ? "ABC" : "123", "", numberMode ? "英字" : "数字と記号", Kind.MODE));
-        out.add(new Key(3f, 3, 4f, composing ? "変換" : "空白", " ", composing ? "変換" : "空白", Kind.SPACE));
+        // 数字と記号の配列は上の段に「@」があるので、その分も空白に使う
+        out.add(new Key(3f, 3, numberMode ? 4f : 3f, composing ? "変換" : "空白", " ", composing ? "変換" : "空白", Kind.SPACE));
+        if (!numberMode) out.add(new Key(6f, 3, 1f, "@", "@", "@", Kind.TEXT));
         out.add(new Key(7f, 3, 1f, ".", ".", ".", Kind.TEXT));
         out.add(new Key(8f, 3, 2f, composing ? "確定" : "改行", "", composing ? "確定" : "改行", Kind.ENTER));
         return out;

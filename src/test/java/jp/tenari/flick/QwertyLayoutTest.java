@@ -9,7 +9,17 @@ import static org.junit.Assert.*;
 public class QwertyLayoutTest {
     @Test public void alphaRowsCoverAlphabetAndShiftCase() {
         List<QwertyLayout.Key> lower = QwertyLayout.keys(false, false, 0, false);
-        assertEquals(33, lower.size());
+        assertEquals(34, lower.size());
+        QwertyLayout.Key space = findByKind(lower, QwertyLayout.Kind.SPACE), at = null, dot = null;
+        for (QwertyLayout.Key k : lower) {
+            if (k.text.equals("@")) at = k;
+            if (k.text.equals(".")) dot = k;
+        }
+        assertNotNull(at);
+        assertEquals(QwertyLayout.Kind.TEXT, at.kind);
+        assertEquals(3f, space.width, 0f);
+        assertEquals(space.col + space.width, at.col, 0f);
+        assertEquals(at.col + at.width, dot.col, 0f);
         assertEquals("qwertyuiopasdfghjklzxcvbnm", lettersOf(lower));
         assertEquals("⇧", findByKind(lower, QwertyLayout.Kind.SHIFT).label);
         assertEquals("あいう", findByKind(lower, QwertyLayout.Kind.KANA).label);
@@ -34,6 +44,8 @@ public class QwertyLayoutTest {
         List<QwertyLayout.Key> symbols = QwertyLayout.keys(true, true, 0, false);
         assertEquals(34, numbers.size());
         assertEquals(34, symbols.size());
+        assertEquals(4f, findByKind(numbers, QwertyLayout.Kind.SPACE).width, 0f);
+        assertEquals(4f, findByKind(symbols, QwertyLayout.Kind.SPACE).width, 0f);
         assertEquals("#+=", findByKind(numbers, QwertyLayout.Kind.SHIFT).label);
         assertEquals("123", findByKind(symbols, QwertyLayout.Kind.SHIFT).label);
         assertEquals("あいう", findByKind(numbers, QwertyLayout.Kind.KANA).label);

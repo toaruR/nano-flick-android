@@ -277,7 +277,8 @@ final class Learning {
     }
 
     private void remember(Word word) {
-        if (!valid(word.reading,word.text)) return;
+        // 「@」で始まるものはドメインだけで、useDomains で覚える
+        if (!valid(word.reading,word.text) || word.reading.startsWith("@")) return;
         if (word.chosen) {
             Word picked=word;
             words.removeIf(old -> old.reading.equals(picked.reading) ||
@@ -294,6 +295,10 @@ final class Learning {
             }
         }
         words.add(word);
+        trim();
+    }
+
+    private void trim() {
         int[] remaining={1000,500,300};
         for (int i=words.size()-1;i>=0;i--) {
             Word entry=words.get(i);
@@ -358,7 +363,7 @@ final class Learning {
         List<Word> exact=new ArrayList<>(), loose=new ArrayList<>();
         for (int i=words.size()-1;i>=0;i--) {
             Word word=words.get(i);
-            if (typed.length()<(word.sentence ? 3 : 1) || typed.length()>word.reading.length() ||
+            if (word.reading.startsWith("@") || typed.length()<(word.sentence ? 3 : 1) || typed.length()>word.reading.length() ||
                     kana(word.text) && word.text.length()<3) continue;
             int match=match(typed,word.reading);
             if (match==1) exact.add(word);
@@ -424,7 +429,42 @@ final class Learning {
         return found;
     }
 
-    List<Word> predictions(String reading,String shown) {
+    /** 確定した文字の中のメールアドレスのドメインを、「@」から後ろだけで覚える。context は読みの前にある文字。 */
+    void useDomains(String reading,String text,String context) {
+        boolean added=false;
+        for (String found:MailDomain.domains(reading,context)) {
+            if (!text.contains(found) || found.length()>MAX_READING+1) continue;
+            String domain=found.toLowerCase(Locale.ROOT);
+            words.removeIf(old -> old.reading.equals(domain));
+            words.add(new Word(domain,domain,domain,false,false));
+            added=true;
+        }
+        if (!added) return;
+        trim();
+        save();
+    }
+
+    /** 名前に続く「@」の後ろに補うドメイン。新しい順。 */
+    private List<Word> domainPredictions(String reading,String shown,String context) {
+        List<Word> found=new ArrayList<>();
+        String typed=MailDomain.typing(reading,context);
+        if (typed==null || !shown.endsWith(typed)) return found;
+        String prefix=typed.toLowerCase(Locale.ROOT);
+        for (int i=words.size()-1;i>=0 && found.size()<3;i--) {
+            Word word=words.get(i);
+            // 前の版が文節として覚えた「@taro」などは出さない
+            if (!word.reading.startsWith(prefix) || word.text.equals(typed) || !word.reading.equals(word.text) ||
+                    !MailDomain.domains(word.text,"a").contains(word.text)) continue;
+            found.add(new Word(reading.substring(0,reading.length()-typed.length())+word.reading,
+                    shown.substring(0,shown.length()-typed.length())+word.text,word.plain,false,false,word));
+        }
+        return found;
+    }
+
+    List<Word> predictions(String reading,String shown) { return predictions(reading,shown,""); }
+
+    /** 名前に続く「@」の後ろでは、覚えたドメインも返す。context は読みの前にある文字。 */
+    List<Word> predictions(String reading,String shown,String context) {
         List<Word> found=searchPredictions(reading,shown,(typed,tail) -> matches(typed));
         Set<String> seen=new HashSet<>();
         List<Word> result=new ArrayList<>();
@@ -435,10 +475,13 @@ final class Learning {
                 if (++count==(sentence ? 2 : 3)) break;
             }
         }
+        for (Word word:domainPredictions(reading,shown,context)) if (seen.add(word.text)) result.add(word);
         return result;
     }
 
     Commit commit(String reading,String text,String plain,boolean chosen,boolean continuation,List<Word> parts) {
+        // アドレスの途中で切ったものは、覚えても使えない
+        if (MailDomain.isPlainAddress(reading)) parts=Collections.emptyList();
         Word whole=new Word(withoutMarks(reading),withoutMarks(text),plain,chosen,reading.length()>8);
         if (chosen) {
             Word old=choice(reading);
@@ -460,7 +503,7 @@ final class Learning {
     }
 
     void addParts(String reading,String text,List<Word> parts,Commit commit,int stamp) {
-        if (stamp!=generation || commit!=null && commit.undone) return;
+        if (stamp!=generation || commit!=null && commit.undone || MailDomain.isPlainAddress(reading)) return;
         useParts(new Word(reading,text,text,false,reading.length()>8),parts,commit);
     }
 
