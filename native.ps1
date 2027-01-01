@@ -29,6 +29,7 @@ try {
     $ndk="$root/android-ndk-r27d"
     if (!(Test-Path "$ndk/build/cmake/android.toolchain.cmake")) { tar -xf ndk.zip }
     tar -xf engine.tgz --strip-components=1
+    git -C $PSScriptRoot apply --no-index --directory=build/port "$PSScriptRoot/lm-plan-cache.patch"
     tar -xf gg.tgz -C third_party/ggml --strip-components=1
     $engineSources='crates/mitsume-ggml/src'
     Copy-Item "$PSScriptRoot/../src-ios/Engine/clauses.rs" "$engineSources/clauses.rs"

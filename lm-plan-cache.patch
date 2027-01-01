@@ -1,0 +1,15 @@
+diff --git a/crates/mitsume-core/src/lm_plan.rs b/crates/mitsume-core/src/lm_plan.rs
+--- a/crates/mitsume-core/src/lm_plan.rs
++++ b/crates/mitsume-core/src/lm_plan.rs
+@@ -489,6 +489,11 @@
+             }
+         }
+ 
++        // A shorter DAG fully contained in the cached one: backends only skip the forward pass when the lengths match.
++        if reuse_tokens == m_len && cache.cached_edges != edge_keys {
++            reuse_tokens = 0;
++        }
++
+         let fill_trie_fwd = |mask: &mut [f32], q_start: usize, q_end: usize, row_off: usize, col_off: usize, cols: usize| {
+             let mut nodes_by_start: Vec<Vec<usize>> = vec![Vec::new(); lattice_len + 1];
+             for q in q_start..q_end {
