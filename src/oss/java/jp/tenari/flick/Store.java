@@ -26,7 +26,7 @@ final class Store {
     }
 
     String priceText() {
-        return "600円";
+        return "";
     }
 
     String statusMessage() {

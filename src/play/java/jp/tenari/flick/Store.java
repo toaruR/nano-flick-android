@@ -3,6 +3,9 @@ package jp.tenari.flick;
 import android.app.Activity;
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.os.Handler;
+import android.os.Looper;
+import android.util.Log;
 import com.android.billingclient.api.AcknowledgePurchaseParams;
 import com.android.billingclient.api.BillingClient;
 import com.android.billingclient.api.BillingClientStateListener;
@@ -14,7 +17,9 @@ import com.android.billingclient.api.Purchase;
 import com.android.billingclient.api.QueryProductDetailsParams;
 import com.android.billingclient.api.QueryPurchasesParams;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 /** Google Play ビルド向け: 7 日間ローカル体験と Google Play Billing 買い切り購入を扱う。 */
 final class Store {
@@ -23,13 +28,16 @@ final class Store {
     private static final String KEY_TRIAL_START = "trial_start";
     private static final String KEY_PURCHASED = "purchased";
     private static final String KEY_LAST_SEEN = "last_seen";
+    private static final int MAX_ACKNOWLEDGMENT_RETRIES = 4;
 
     private final Activity activity;
     private final SharedPreferences prefs;
     private final Runnable onChanged;
     private final BillingClient client;
-    private ProductDetails productDetails;
-    private String priceText = "600円";
+    private final Handler acknowledgmentHandler = new Handler(Looper.getMainLooper());
+    private final Set<String> acknowledging = new HashSet<>();
+    private BillingFlowParams.ProductDetailsParams purchaseDetails;
+    private String priceText = "";
     private String statusMessage = "";
     private boolean connecting;
     private boolean busy;
@@ -80,7 +88,9 @@ final class Store {
     void stop() {
         stopped = true;
         buyAfterFetch = false;
-        if (client.isReady()) client.endConnection();
+        acknowledgmentHandler.removeCallbacksAndMessages(null);
+        acknowledging.clear();
+        client.endConnection();
     }
 
     Entitlement.State state() {
@@ -118,7 +128,7 @@ final class Store {
 
     void buy() {
         statusMessage = "";
-        if (productDetails != null && client.isReady()) {
+        if (purchaseDetails != null && client.isReady()) {
             launchBilling();
             return;
         }
@@ -170,34 +180,45 @@ final class Store {
                                 .setProductType(BillingClient.ProductType.INAPP)
                                 .build()))
                 .build();
-        client.queryProductDetailsAsync(params, (result, detailsResult) -> {
+        client.queryProductDetailsAsync(params, (result, detailsResult) -> activity.runOnUiThread(() -> {
             if (stopped) return;
+            purchaseDetails = null;
+            priceText = "";
             if (result.getResponseCode() == BillingClient.BillingResponseCode.OK && detailsResult != null) {
-                List<ProductDetails> list = detailsResult.getProductDetailsList();
-                if (list != null) {
-                    for (ProductDetails item : list) {
-                        if (Entitlement.FULL_PRODUCT.equals(item.getProductId())) {
-                            productDetails = item;
-                            ProductDetails.OneTimePurchaseOfferDetails offer = item.getOneTimePurchaseOfferDetails();
-                            if (offer != null && offer.getFormattedPrice() != null) {
-                                priceText = offer.getFormattedPrice();
-                            }
-                            break;
-                        }
-                    }
+                for (ProductDetails item : detailsResult.getProductDetailsList()) {
+                    if (!Entitlement.FULL_PRODUCT.equals(item.getProductId())) continue;
+                    selectPurchaseOffer(item);
+                    break;
                 }
             }
             if (buyAfterFetch) {
                 buyAfterFetch = false;
                 busy = false;
-                if (productDetails != null) {
-                    activity.runOnUiThread(this::launchBilling);
-                    return;
+                if (purchaseDetails != null) {
+                    launchBilling();
+                } else {
+                    statusMessage = "Google Play で商品情報を取得できませんでした";
                 }
-                statusMessage = "Google Play で商品情報を取得できませんでした";
             }
             notifyChanged();
-        });
+        }));
+    }
+
+    private void selectPurchaseOffer(ProductDetails item) {
+        List<ProductDetails.OneTimePurchaseOfferDetails> offers = item.getOneTimePurchaseOfferDetailsList();
+        if (offers == null) return;
+        for (ProductDetails.OneTimePurchaseOfferDetails offer : offers) {
+            String token = offer.getOfferToken();
+            String price = offer.getFormattedPrice();
+            if (offer.getRentalDetails() != null || token == null || token.isEmpty()
+                    || price == null || price.isEmpty()) continue;
+            purchaseDetails = BillingFlowParams.ProductDetailsParams.newBuilder()
+                    .setProductDetails(item)
+                    .setOfferToken(token)
+                    .build();
+            priceText = price;
+            return;
+        }
     }
 
     private void queryPurchases(boolean userTriggered) {
@@ -240,12 +261,9 @@ final class Store {
     }
 
     private void launchBilling() {
-        if (stopped || productDetails == null) return;
+        if (stopped || purchaseDetails == null) return;
         BillingFlowParams params = BillingFlowParams.newBuilder()
-                .setProductDetailsParamsList(Collections.singletonList(
-                        BillingFlowParams.ProductDetailsParams.newBuilder()
-                                .setProductDetails(productDetails)
-                                .build()))
+                .setProductDetailsParamsList(Collections.singletonList(purchaseDetails))
                 .build();
         BillingResult result = client.launchBillingFlow(activity, params);
         int code = result.getResponseCode();
@@ -285,10 +303,44 @@ final class Store {
 
     private void acknowledgeIfNeeded(Purchase purchase) {
         if (purchase.isAcknowledged()) return;
+        String token = purchase.getPurchaseToken();
+        activity.runOnUiThread(() -> {
+            if (!stopped && acknowledging.add(token)) acknowledge(token, 0);
+        });
+    }
+
+    private void acknowledge(String token, int retryCount) {
         AcknowledgePurchaseParams params = AcknowledgePurchaseParams.newBuilder()
-                .setPurchaseToken(purchase.getPurchaseToken())
+                .setPurchaseToken(token)
                 .build();
-        client.acknowledgePurchase(params, result -> {});
+        client.acknowledgePurchase(params, result -> activity.runOnUiThread(() -> {
+            if (stopped) return;
+            int code = result.getResponseCode();
+            long delayMs = acknowledgmentRetryDelayMs(code, retryCount);
+            if (delayMs > 0) {
+                acknowledgmentHandler.postDelayed(() -> acknowledge(token, retryCount + 1), delayMs);
+                return;
+            }
+            acknowledging.remove(token);
+            if (code != BillingClient.BillingResponseCode.OK) {
+                Log.w("Store", "Google Play acknowledgment failed: " + code);
+                statusMessage = "購入の確認を Google Play に送れませんでした。アプリを開き直すと再確認します。";
+                notifyChanged();
+            }
+        }));
+    }
+
+    static long acknowledgmentRetryDelayMs(int code, int retryCount) {
+        if (retryCount >= MAX_ACKNOWLEDGMENT_RETRIES) return 0;
+        switch (code) {
+            case BillingClient.BillingResponseCode.SERVICE_DISCONNECTED:
+            case BillingClient.BillingResponseCode.SERVICE_UNAVAILABLE:
+            case BillingClient.BillingResponseCode.NETWORK_ERROR:
+            case BillingClient.BillingResponseCode.ERROR:
+                return 2000L << retryCount;
+            default:
+                return 0;
+        }
     }
 
     private void savePurchased(boolean owned) {

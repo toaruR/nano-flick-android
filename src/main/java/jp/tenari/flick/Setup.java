@@ -7,6 +7,7 @@ import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.provider.Settings;
@@ -30,6 +31,7 @@ public class Setup extends Activity {
     private LinearLayout pictureOptions;
     private TextView pictureNotice;
     private Button pickPicture, removePicture;
+    private SeekBar standardKeyHeight;
     private boolean savingPicture;
 
     @Override public void onCreate(Bundle state) {
@@ -92,19 +94,19 @@ public class Setup extends Activity {
         toggle("続きの予測","predict.continuation",true);
         toggle("英字をQWERTY配列にする","qwerty",false);
         TextView height=title("",16);
-        SeekBar size=new SeekBar(this);
-        size.setMax(36);
-        size.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+        standardKeyHeight=new SeekBar(this);
+        standardKeyHeight.setMax(36);
+        standardKeyHeight.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             public void onProgressChanged(SeekBar bar,int value,boolean user) {
                 height.setText("標準のキーの高さ  "+(value+44)+" dp");
-                if (user) prefs.edit().putInt("height",value+44).apply();
+                if (user && Store.canAdjust(Setup.this)) prefs.edit().putInt("height",value+44).apply();
             }
             public void onStartTrackingTouch(SeekBar bar) {}
             public void onStopTrackingTouch(SeekBar bar) {}
         });
         height.setText("標準のキーの高さ  44 dp");
-        size.setProgress(prefs.getInt("height",60)-44);
-        group.addView(size);
+        standardKeyHeight.setProgress(prefs.getInt("height",60)-44);
+        group.addView(standardKeyHeight);
 
         button("学習を消す",() -> new AlertDialog.Builder(this)
             .setMessage("この端末で覚えた表記をすべて消しますか？")
@@ -114,6 +116,19 @@ public class Setup extends Activity {
                 Toast.makeText(this,"学習を消しました",Toast.LENGTH_SHORT).show();
             }).show());
         button("辞書とライセンス",this::licenses);
+        if (Store.ENABLED) {
+            section("サポート");
+            button("プライバシーポリシー",() -> openPage("https://denkasi.com/tenari-flick/android/privacy.html"));
+            button("サポートページ",() -> openPage("https://denkasi.com/tenari-flick/android/"));
+        }
+    }
+
+    private void openPage(String url) {
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(url)));
+        } catch (ActivityNotFoundException ignored) {
+            Toast.makeText(this,"ページを開けるアプリが見つかりません",Toast.LENGTH_SHORT).show();
+        }
     }
 
     private void showVersion() {
@@ -207,32 +222,32 @@ public class Setup extends Activity {
         LinearLayout saved=group;
         group=storeBox;
         Entitlement.State state=store.state();
+        if (standardKeyHeight!=null) standardKeyHeight.setEnabled(state.canAdjust());
         TextView note=new TextView(this);
         note.setPadding(0,dp(4),0,dp(8));
         switch (state.kind) {
             case NOT_STARTED:
-                note.setText("盤面の変形や背景画像の変更は 7 日間無料で試せます。期限が切れても自動で課金されず、入力・変換・作った盤面の利用はそのまま続けられます。");
-                storeBox.addView(note);
-                button("7日間無料で試す",store::startTrial).setEnabled(!store.busy());
-                button("買い切りを購入（"+store.priceText()+"）",store::buy).setEnabled(!store.busy());
-                button("購入を復元",store::restore).setEnabled(!store.busy());
+                note.setText("7 日間無料で試せます。体験が終わると、盤面の調整（形・高さ・位置・キーごとの調整）、背景画像の追加・差し替え、キーの濃さの変更ができなくなります。自動で課金されることはありません。入力・変換や、作った盤面と画像は引き続き使えます。");
                 break;
             case TRIAL:
                 note.setText("無料体験中（あと "+store.daysLeft()+" 日）。期限が切れても自動課金されず、作った盤面はそのまま使えます。");
-                storeBox.addView(note);
-                button("買い切りを購入（"+store.priceText()+"）",store::buy).setEnabled(!store.busy());
-                button("購入を復元",store::restore).setEnabled(!store.busy());
                 break;
             case EXPIRED:
                 note.setText("無料体験が終了しました。作った盤面と画像はそのまま使えます。新しく調整するには買い切りを購入してください。");
-                storeBox.addView(note);
-                button("買い切りを購入（"+store.priceText()+"）",store::buy).setEnabled(!store.busy());
-                button("購入を復元",store::restore).setEnabled(!store.busy());
                 break;
             case PURCHASED:
                 note.setText("購入済みです。盤面の調整と背景画像の変更をすべて利用できます。");
-                storeBox.addView(note);
                 break;
+        }
+        storeBox.addView(note);
+        if (state.kind==Entitlement.Kind.NOT_STARTED) {
+            button("7日間無料で試す",store::startTrial).setEnabled(!store.busy());
+        }
+        if (state.kind!=Entitlement.Kind.PURCHASED) {
+            String price=store.priceText();
+            String purchaseLabel=price.isEmpty() ? "買い切りを購入" : "買い切りを購入（"+price+"）";
+            button(purchaseLabel,store::buy).setEnabled(!store.busy());
+            button("購入を復元",store::restore).setEnabled(!store.busy());
         }
         String message=store.statusMessage();
         if (message!=null && !message.isEmpty()) {
