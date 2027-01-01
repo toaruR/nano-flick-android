@@ -20,6 +20,8 @@ public class Keyboard extends InputMethodService {
     private Engine engine;
     private Board grid;
     private QwertyBoard qwertyBoard;
+    private FlickGuideView flickGuide;
+    private final android.graphics.RectF guideKeyBounds = new android.graphics.RectF();
     private Nano nano;
     private String context="";
     private SharedPreferences prefs;
@@ -110,6 +112,7 @@ public class Keyboard extends InputMethodService {
     private InputConnection ic() { return getCurrentInputConnection(); }
     private boolean active() { return engine.reading.length() > 0; }
     private void reset() {
+        hideFlickGuide();
         stopErase();
         forgetting=null;
         leaveClauses();
@@ -176,11 +179,20 @@ public class Keyboard extends InputMethodService {
 
     @Override public boolean onEvaluateFullscreenMode() { return false; }
     @Override public View onCreateInputView() {
-        board = new LinearLayout(this);
+        FrameLayout root = new FrameLayout(this);
+        board = new LinearLayout(this) {
+            // 背景は残し、キーと候補だけをガイドの形にくり抜く
+            @Override protected void dispatchDraw(android.graphics.Canvas canvas) {
+                int saved=canvas.save();
+                if (flickGuide!=null) flickGuide.clipOutTiles(canvas);
+                super.dispatchDraw(canvas);
+                canvas.restoreToCount(saved);
+            }
+        };
         board.setOrientation(LinearLayout.VERTICAL);
         board.setBackgroundColor(0xffd9e2ed);
         if (android.os.Build.VERSION.SDK_INT >= 35) {
-            board.setOnApplyWindowInsetsListener((v,insets) -> {
+            root.setOnApplyWindowInsetsListener((v,insets) -> {
                 navInsetBottom=insets.getInsets(WindowInsets.Type.navigationBars()).bottom;
                 updateBottomPadding();
                 return insets;
@@ -262,7 +274,12 @@ public class Keyboard extends InputMethodService {
             else addKey(r==3 ? 20 : 16+r);
         }
         refresh();
-        return board;
+        root.addView(board,new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT));
+        flickGuide=new FlickGuideView(this,board);
+        root.addView(flickGuide,new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.MATCH_PARENT));
+        return root;
     }
 
     @Override public void onStartInputView(EditorInfo info, boolean restarting) {
@@ -284,6 +301,7 @@ public class Keyboard extends InputMethodService {
 
     @Override public void onFinishInputView(boolean finishingInput) {
         super.onFinishInputView(finishingInput);
+        hideFlickGuide();
         forgetting=null;
         if (board!=null) {
             closeSymbols();
@@ -305,6 +323,7 @@ public class Keyboard extends InputMethodService {
     }
 
     @Override public void onWindowHidden() {
+        hideFlickGuide();
         stopWatchingNavigation();
         super.onWindowHidden();
     }
@@ -508,9 +527,11 @@ public class Keyboard extends InputMethodService {
                         key.setPressed(true);
                         key.setAlpha(.6f);
                         feedback(key);
+                        showFlickGuide(id,key);
                         if (id==16 || id==18 || id==19) key.postDelayed(repeat,400);
                         break;
                     case MotionEvent.ACTION_MOVE:
+                        if (flickGuide!=null && flickGuide.isShowing()) flickGuide.updateDirection(dir);
                         if (id==16) {
                             float density=getResources().getDisplayMetrics().density;
                             int count=Engine.eraseCount(x/density,event.getX()/density);
@@ -533,13 +554,20 @@ public class Keyboard extends InputMethodService {
                             key.setText(dir==0 ? label(id) : target==mode ? "" : layoutName(target));
                         } else if (id<12 && !Engine.KEYS[mode][id].isEmpty()) {
                             String set = Engine.KEYS[mode][id];
-                            key.setText(dir<set.length() ? set.substring(dir,dir+1) : label(id));
+                            if (dir<set.length()) {
+                                String preview=set.substring(dir,dir+1);
+                                if (mode==1 && shift!=0) preview=preview.toUpperCase(Locale.ROOT);
+                                key.setText(preview);
+                            } else {
+                                key.setText("");
+                            }
                         } else if (mode==0 && id<12) {
                             key.setText(dir==0 ? label(id) : dir==1 ? "゛" : dir==3 ? "゜" : "");
                         }
                         break;
                     case MotionEvent.ACTION_CANCEL:
                     case MotionEvent.ACTION_UP:
+                        hideFlickGuide();
                         key.removeCallbacks(repeat);
                         key.setPressed(false);
                         key.setAlpha(1);
@@ -559,6 +587,24 @@ public class Keyboard extends InputMethodService {
             }
         });
         key.setSoundEffectsEnabled(false);
+    }
+
+    private void showFlickGuide(int id,View key) {
+        if (flickGuide==null || grid==null || grid.shaping) return;
+        String[] guideLabels=FlickGuide.labels(mode,id,shift);
+        if (guideLabels==null) {
+            flickGuide.hide();
+            return;
+        }
+        grid.keyBounds(key,guideKeyBounds);
+        float anchorX=grid.getLeft()+guideKeyBounds.centerX();
+        float anchorY=grid.getTop()+guideKeyBounds.centerY();
+        flickGuide.show(guideLabels,0,anchorX,anchorY,
+                guideKeyBounds.width(),guideKeyBounds.height(),grid.getBottom(),grid.pictureOpacity);
+    }
+
+    private void hideFlickGuide() {
+        if (flickGuide!=null) flickGuide.hide();
     }
 
     private void feedback(View view) {
@@ -736,17 +782,11 @@ public class Keyboard extends InputMethodService {
     }
 
     private int layoutTarget(int direction) {
-        switch (direction) {
-            case 0: return mode==0 ? 2 : mode==2 ? 1 : 0;
-            case 1: return 2;
-            case 2: return 0;
-            case 3: return 1;
-            default: return mode;
-        }
+        return FlickGuide.layoutTarget(mode,direction);
     }
 
     private static String layoutName(int layout) {
-        return layout==0 ? "あいう" : layout==2 ? "123" : "ABC";
+        return FlickGuide.layoutName(layout);
     }
 
     private void chip(String text,boolean primary,Runnable action) {
@@ -1035,6 +1075,7 @@ public class Keyboard extends InputMethodService {
         inputSwitcher=null;
         scroll.scrollTo(0,0);
         grid.setVisibility(!expanded && !qwerty ? View.VISIBLE : View.GONE);
+        if (expanded || qwerty || grid.shaping) hideFlickGuide();
         if (qwertyBoard!=null) {
             qwertyBoard.setVisibility(!expanded && qwerty ? View.VISIBLE : View.GONE);
             if (qwerty) {
@@ -1117,6 +1158,7 @@ public class Keyboard extends InputMethodService {
 
     private void openSymbols(boolean emoji) {
         if (readingField) return;
+        hideFlickGuide();
         forgetting=null;
         finishAll();
         symbolsOpen=true;
@@ -1147,6 +1189,7 @@ public class Keyboard extends InputMethodService {
     @Override public void onDestroy() {
         stopWatchingNavigation();
         nano.destroy(engine);
+        flickGuide=null;
         board=null;
         super.onDestroy();
     }

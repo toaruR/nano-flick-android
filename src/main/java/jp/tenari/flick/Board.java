@@ -408,6 +408,16 @@ final class Board extends ViewGroup {
         return -1;
     }
 
+    /** 変形後を含むキーの描画矩形 (Board 内座標)。 */
+    void keyBounds(View key,RectF out) {
+        int index=indexOfChild(key);
+        if (index>=0 && paths[index]!=null && !paths[index].isEmpty()) {
+            paths[index].computeBounds(out,true);
+            if (!out.isEmpty()) return;
+        }
+        out.set(key.getLeft(),key.getTop(),key.getRight(),key.getBottom());
+    }
+
     private boolean usesDefaultLayout() {
         if (heightPercent!=100 || !mesh.isDefault()) return false;
         for (int i=0;i<dx.length;i++) {
