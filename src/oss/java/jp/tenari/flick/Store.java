@@ -2,6 +2,7 @@ package jp.tenari.flick;
 
 import android.app.Activity;
 import android.content.Context;
+import android.view.View;
 
 /** OSS ビルド向け: 課金とロックを持たず、全機能をそのまま開放する。 */
 final class Store {
@@ -9,6 +10,11 @@ final class Store {
 
     static boolean canAdjust(Context context) {
         return true;
+    }
+
+    /** 体験の案内がないので、見せる動画もない。 */
+    static View demo(Context context) {
+        return null;
     }
 
     Store(Activity activity, Runnable onChanged) {}

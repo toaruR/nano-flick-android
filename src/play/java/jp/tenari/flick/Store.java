@@ -6,6 +6,7 @@ import android.content.SharedPreferences;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
+import android.view.View;
 import com.android.billingclient.api.AcknowledgePurchaseParams;
 import com.android.billingclient.api.BillingClient;
 import com.android.billingclient.api.BillingClientStateListener;
@@ -49,6 +50,11 @@ final class Store {
         long now = System.currentTimeMillis();
         long latest = observe(prefs, now);
         return read(prefs).state(now, latest).canAdjust();
+    }
+
+    /** 体験の案内に出す、盤面を変形する動画。 */
+    static View demo(Context context) {
+        return new BoardDemo(context);
     }
 
     private static Entitlement read(SharedPreferences prefs) {

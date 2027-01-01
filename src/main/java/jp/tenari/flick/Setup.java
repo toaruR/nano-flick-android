@@ -28,6 +28,7 @@ public class Setup extends Activity {
     private static final ExecutorService PICTURE_IO=Executors.newSingleThreadExecutor();
     private Store store;
     private LinearLayout storeBox;
+    private View demo;
     private LinearLayout pictureOptions;
     private TextView pictureNotice;
     private Button pickPicture, removePicture;
@@ -69,7 +70,12 @@ public class Setup extends Activity {
         store=new Store(this,() -> { renderStore(); if (!savingPicture) showPicture(); });
         if (Store.ENABLED) {
             section("盤面の調整");
-            storeBox=group;
+            // storeBox は状態が変わるたびに作り直すので、動画は外に置いて再生を続ける
+            demo=Store.demo(this);
+            if (demo!=null) group.addView(demo,-1,-2);
+            storeBox=new LinearLayout(this);
+            storeBox.setOrientation(LinearLayout.VERTICAL);
+            group.addView(storeBox,-1,-2);
             renderStore();
         }
         section("盤面の背景画像");
@@ -223,6 +229,8 @@ public class Setup extends Activity {
         group=storeBox;
         Entitlement.State state=store.state();
         if (standardKeyHeight!=null) standardKeyHeight.setEnabled(state.canAdjust());
+        if (demo!=null) demo.setVisibility(state.kind==Entitlement.Kind.NOT_STARTED || state.kind==Entitlement.Kind.EXPIRED
+                ? View.VISIBLE : View.GONE);
         TextView note=new TextView(this);
         note.setPadding(0,dp(4),0,dp(8));
         switch (state.kind) {
