@@ -25,7 +25,10 @@ public class Setup extends Activity {
     private SharedPreferences prefs;
     private static final int PICK_PICTURE=1;
     private static final ExecutorService PICTURE_IO=Executors.newSingleThreadExecutor();
+    private Store store;
+    private LinearLayout storeBox;
     private LinearLayout pictureOptions;
+    private TextView pictureNotice;
     private Button pickPicture, removePicture;
     private boolean savingPicture;
 
@@ -61,8 +64,19 @@ public class Setup extends Activity {
         button("文字を消す",() -> test.setText(""));
         group=list;
         button("ユーザー辞書",() -> startActivity(new Intent(this,DictionarySettings.class)));
+        store=new Store(this,() -> { renderStore(); if (!savingPicture) showPicture(); });
+        if (Store.ENABLED) {
+            section("盤面の調整");
+            storeBox=group;
+            renderStore();
+        }
         section("盤面の背景画像");
+        pictureNotice=new TextView(this);
+        pictureNotice.setText("画像の変更はロック中です。上の「盤面の調整」から体験または購入できます。");
+        pictureNotice.setVisibility(View.GONE);
+        group.addView(pictureNotice);
         pickPicture=button("画像を選ぶ",() -> {
+            if (!Store.canAdjust(this)) return;
             Intent picker=new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("image/*")
                     .addCategory(Intent.CATEGORY_OPENABLE);
             startActivityForResult(picker,PICK_PICTURE);
@@ -175,16 +189,71 @@ public class Setup extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        if (store!=null) {
+            store.start();
+            renderStore();
+        }
         if (pictureOptions!=null && !savingPicture) showPicture();
+    }
+
+    @Override protected void onDestroy() {
+        if (store!=null) store.stop();
+        super.onDestroy();
+    }
+
+    private void renderStore() {
+        if (storeBox==null || store==null) return;
+        storeBox.removeAllViews();
+        LinearLayout saved=group;
+        group=storeBox;
+        Entitlement.State state=store.state();
+        TextView note=new TextView(this);
+        note.setPadding(0,dp(4),0,dp(8));
+        switch (state.kind) {
+            case NOT_STARTED:
+                note.setText("盤面の変形や背景画像の変更は 7 日間無料で試せます。期限が切れても自動で課金されず、入力・変換・作った盤面の利用はそのまま続けられます。");
+                storeBox.addView(note);
+                button("7日間無料で試す",store::startTrial).setEnabled(!store.busy());
+                button("買い切りを購入（"+store.priceText()+"）",store::buy).setEnabled(!store.busy());
+                button("購入を復元",store::restore).setEnabled(!store.busy());
+                break;
+            case TRIAL:
+                note.setText("無料体験中（あと "+store.daysLeft()+" 日）。期限が切れても自動課金されず、作った盤面はそのまま使えます。");
+                storeBox.addView(note);
+                button("買い切りを購入（"+store.priceText()+"）",store::buy).setEnabled(!store.busy());
+                button("購入を復元",store::restore).setEnabled(!store.busy());
+                break;
+            case EXPIRED:
+                note.setText("無料体験が終了しました。作った盤面と画像はそのまま使えます。新しく調整するには買い切りを購入してください。");
+                storeBox.addView(note);
+                button("買い切りを購入（"+store.priceText()+"）",store::buy).setEnabled(!store.busy());
+                button("購入を復元",store::restore).setEnabled(!store.busy());
+                break;
+            case PURCHASED:
+                note.setText("購入済みです。盤面の調整と背景画像の変更をすべて利用できます。");
+                storeBox.addView(note);
+                break;
+        }
+        String message=store.statusMessage();
+        if (message!=null && !message.isEmpty()) {
+            TextView status=new TextView(this);
+            status.setText(message);
+            status.setPadding(0,dp(8),0,0);
+            storeBox.addView(status);
+        }
+        group=saved;
     }
 
     private void showPicture() {
         pictureOptions.removeAllViews();
+        boolean canAdjust=Store.canAdjust(this);
         Bitmap image=BoardPicture.load(this);
+        pictureNotice.setVisibility(Store.ENABLED && !canAdjust ? View.VISIBLE : View.GONE);
         pickPicture.setText(image==null ? "画像を選ぶ" : "画像を替える");
-        pickPicture.setEnabled(true);
+        pickPicture.setEnabled(canAdjust && !savingPicture);
         pictureOptions.setVisibility(image==null ? View.GONE : View.VISIBLE);
         removePicture.setVisibility(image==null ? View.GONE : View.VISIBLE);
+        removePicture.setEnabled(!savingPicture);
         if (image==null) return;
         LinearLayout sample=new LinearLayout(this);
         sample.setOrientation(LinearLayout.VERTICAL);
@@ -222,6 +291,7 @@ public class Setup extends Activity {
             @Override public void onStopTrackingTouch(SeekBar bar) {}
         });
         opacity.setProgress(prefs.getInt(BoardPicture.OPACITY,BoardPicture.DEFAULT_OPACITY)-50);
+        opacity.setEnabled(canAdjust);
         if (opacity.getProgress()==0) {
             label.setText("キーの濃さ 50%");
             for (TextView tile:previewKeys) tile.setBackgroundColor(0x7fffffff);
@@ -243,7 +313,7 @@ public class Setup extends Activity {
     }
 
     private void licenses() {
-        StringBuilder text=new StringBuilder("mitsume-engine / mitsume-v1-nano (Apache-2.0)\nAndroid 版では辞書を読み別に再編し、候補を追加しています。\n");
+        StringBuilder text=new StringBuilder("mitsume-engine / mitsume-v1-nano (Apache-2.0)\nAndroid 版では辞書を読み別に再編し、候補を追加しています。\nCC BY-SA 辞書を含む元の辞書データは公開リポジトリ（https://github.com/toaruR/nano-flick）で配布しています。\n");
         for (String file:new String[]{"LICENSE","dictionaries.txt","unicode.txt","mozc.txt","emojibase.txt","apache-2.0.txt","ggml.txt","rust-crates.txt","sudachidict.txt","mozc-dictionary.txt","mozc-single-kanji.txt"}) {
             try (BufferedReader r=new BufferedReader(new InputStreamReader(getAssets().open(file)))) {
                 String line;

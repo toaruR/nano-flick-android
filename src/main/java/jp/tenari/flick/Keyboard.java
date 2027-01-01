@@ -76,6 +76,8 @@ public class Keyboard extends InputMethodService {
     private int composingStart=-1;
     private boolean textField;
     private long lastShift;
+    private boolean adjustLocked;
+    private long resetConfirmUntil;
     private boolean privateField, password, readingField, editing;
     private String word = "";
     private static final int INK = 0xff152a40, BLUE = 0xff145997;
@@ -130,6 +132,8 @@ public class Keyboard extends InputMethodService {
         expanded = allLoaded = false;
         choiceMade=false;
         symbolsOpen=false;
+        adjustLocked=false;
+        resetConfirmUntil=0;
         choices = Collections.emptyList();
         rawChoices = Collections.emptyList();
         readingCorrections = Collections.emptyMap();
@@ -911,6 +915,40 @@ public class Keyboard extends InputMethodService {
     }
 
     private void idleBar() {
+        if (adjustLocked) {
+            if (Store.canAdjust(this)) {
+                adjustLocked=false;
+                resetConfirmUntil=0;
+            } else {
+                TextView notice=new TextView(this);
+                notice.setText("調整はロック中（アプリで確認）");
+                notice.setTextColor(INK);
+                notice.setTextSize(12);
+                notice.setGravity(Gravity.CENTER_VERTICAL);
+                notice.setPadding(dp(8),0,dp(4),0);
+                strip.addView(notice,-2,dp(34));
+                boolean confirming=SystemClock.uptimeMillis()<resetConfirmUntil;
+                addChip(actions,confirming ? "もう一度押す" : "標準に戻す",
+                        confirming ? BLUE : 0xffeef4fb,13,-2,() -> {
+                    long now=SystemClock.uptimeMillis();
+                    if (now<resetConfirmUntil) {
+                        grid.resetAllAndSave();
+                        adjustLocked=false;
+                        resetConfirmUntil=0;
+                        updateHeight();
+                    } else {
+                        resetConfirmUntil=now+3000;
+                    }
+                    refresh();
+                });
+                addChip(actions,"閉じる",0xffeef4fb,13,-2,() -> {
+                    adjustLocked=false;
+                    resetConfirmUntil=0;
+                    refresh();
+                });
+                return;
+            }
+        }
         List<Learning.Word> next=privateField || !continuationEnabled() ? Collections.emptyList() : learning.continuations();
         if (!next.isEmpty()) {
             for (Learning.Word prediction:next) {
@@ -947,7 +985,17 @@ public class Keyboard extends InputMethodService {
         inputSwitcher.setContentDescription("入力方式を切り替える");
         closeButton=toolbarIcon("キーボードを閉じる",false,this::closeKeyboard);
         if (!isQwertyActive()) {
-            toolbarIcon("盤面を調整",true,() -> { grid.startAdjusting(this::updateUndo); refresh(); });
+            toolbarIcon("盤面を調整",true,() -> {
+                if (Store.canAdjust(this)) {
+                    adjustLocked=false;
+                    resetConfirmUntil=0;
+                    grid.startAdjusting(this::updateUndo);
+                } else {
+                    adjustLocked=true;
+                    resetConfirmUntil=0;
+                }
+                refresh();
+            });
         }
     }
 

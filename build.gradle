@@ -16,12 +16,41 @@ android {
         versionCode releaseBuild.group(1).toInteger()
         versionName releaseVersion.group(1)
     }
+    flavorDimensions += 'distribution'
+    productFlavors {
+        oss { dimension 'distribution' }
+        play { dimension 'distribution' }
+    }
+    signingConfigs {
+        release {
+            def filePath = System.getenv('SIGNING_STORE_FILE')
+            if (filePath) {
+                storeFile file(filePath)
+                storePassword System.getenv('SIGNING_STORE_PASSWORD')
+                keyAlias System.getenv('SIGNING_KEY_ALIAS')
+                keyPassword System.getenv('SIGNING_KEY_PASSWORD')
+            }
+        }
+    }
+    buildTypes {
+        release {
+            minifyEnabled true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            if (System.getenv('SIGNING_STORE_FILE')) {
+                signingConfig signingConfigs.release
+            }
+        }
+    }
     sourceSets.main.assets.srcDir layout.buildDirectory.dir('dictionary')
     sourceSets.main.jniLibs.srcDir layout.buildDirectory.dir('native')
     sourceSets.main.assets.srcDir layout.buildDirectory.dir('model')
     androidResources.noCompress += 'mmap'
 }
-dependencies { testImplementation 'junit:junit:4.13.2' }
+
+dependencies {
+    playImplementation 'com.android.billingclient:billing:8.0.0'
+    testImplementation 'junit:junit:4.13.2'
+}
 
 def generateDictionary = tasks.register('generateDictionary', Exec) {
     inputs.files('dictionary.py', '../src-ios/Dictionaries', '../src-ios/App/Licenses', '../src-ios/LICENSE')

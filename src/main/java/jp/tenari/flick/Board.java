@@ -136,6 +136,15 @@ final class Board extends ViewGroup {
         endChange(false);
     }
 
+    void resetAllAndSave() {
+        mesh.reset();
+        heightPercent=100;
+        Arrays.fill(dx,0);
+        Arrays.fill(dy,0);
+        Arrays.fill(scale,1);
+        save();
+    }
+
     void resize(float delta) {
         if (selected<0) return;
         beginChange();
