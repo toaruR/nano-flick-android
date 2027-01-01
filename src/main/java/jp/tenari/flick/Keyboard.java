@@ -285,6 +285,8 @@ public class Keyboard extends InputMethodService {
         candidateGrid.setPadding(dp(2),dp(2),dp(2),0);
         candidateScroll.addView(candidateGrid);
         panel.addView(candidateScroll,new LinearLayout.LayoutParams(-1,0,1));
+        // 画面の回転で作り直されたとき、前の盤面に付いたままの QWERTY を使い回さない
+        qwertyBoard=null;
         keys.clear();
         for (int r=0;r<4;r++) {
             addKey(12+r);
