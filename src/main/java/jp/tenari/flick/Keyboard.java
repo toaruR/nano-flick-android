@@ -1188,10 +1188,11 @@ public class Keyboard extends InputMethodService {
 
     @Override public void onDestroy() {
         stopWatchingNavigation();
-        nano.destroy(engine);
         flickGuide=null;
         board=null;
+        // 親の onDestroy が onFinishInput を呼び、文節の後片付けを nano に頼む。nano を止めるのはその後
         super.onDestroy();
+        nano.destroy(engine);
     }
 
     private void convert() {
