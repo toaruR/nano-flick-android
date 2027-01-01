@@ -20,6 +20,7 @@ final class QwertyBoard extends ViewGroup {
         void onFeedback(View view);
         void onKey(QwertyLayout.Key key);
         void onSlideCursor(int delta);
+        void onEraseStart();
         void onEraseProgress(View key, float startX, float currentX);
         void onEraseEnd(boolean commit);
     }
@@ -146,6 +147,7 @@ final class QwertyBoard extends ViewGroup {
                             if (!sliding && !repeated && count > 0) {
                                 sliding = true;
                                 view.removeCallbacks(repeatDelete);
+                                listener.onEraseStart();
                             }
                             if (sliding) listener.onEraseProgress(view, startPx, curPx);
                         } else if (key.kind == QwertyLayout.Kind.SPACE) {

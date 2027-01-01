@@ -46,6 +46,12 @@ public class Keyboard extends InputMethodService {
     private EraseBar eraseBar;
     /** ⌫ を滑らせて選んでいる、消す文字。選んでいなければ null。 */
     private String erasing;
+    /** 滑らせ始めたときの erasable() と、その末尾のうち入力欄から消してある長さ。 */
+    private String eraseText="";
+    private int erased;
+    /** 選んだ範囲を、離す前から入力欄に映す。 */
+    private boolean eraseLive;
+    private long eraseEnd;
     private ForgetBar forgetBar;
     /** 長押しして、学習から消すか尋ねている候補。 */
     private LearnedCandidate forgetting;
@@ -153,6 +159,7 @@ public class Keyboard extends InputMethodService {
     }
 
     @Override public void onFinishInput() {
+        endErase(false);
         if (ic()!=null && active()) ic().finishComposingText();
         reset();
         learning.breakChain();
@@ -161,6 +168,18 @@ public class Keyboard extends InputMethodService {
 
     @Override public void onUpdateSelection(int os, int oe, int ns, int ne, int start, int end) {
         super.onUpdateSelection(os,oe,ns,ne,start,end);
+        if (erasing!=null && eraseLive) {
+            // 知らせは遅れて届くので、今の欄を見て決める
+            if (ns==ne && eraseIntact()) {
+                if (active() && start>=0) composingStart=start;
+                return;
+            }
+            stopErase();
+        } else if (active() && start<0 && ns==ne && SystemClock.uptimeMillis()-eraseEnd<500) {
+            // すべて消した形で見せていたときの知らせが、戻したあとに届いた
+            CharSequence before=ic()==null ? null : ic().getTextBeforeCursor(500,0);
+            if (before!=null && before.toString().endsWith(shownBeforeCaret())) return;
+        }
         if (active()) {
             if (ns==ne && start>=0 && (ns==end || editing && ns>=start && ns<=end)) {
                 composingStart=start;
@@ -538,14 +557,12 @@ public class Keyboard extends InputMethodService {
                             if (!sliding && !repeated && count>0 && ic()!=null) {
                                 sliding=true;
                                 key.removeCallbacks(repeat);
-                                erasing="";
-                                toolbar.setVisibility(View.GONE);
-                                eraseBar.setVisibility(View.VISIBLE);
+                                startErase();
                             }
                             // 欄が変わって取り消されたら、指を離すまで何もしない
                             if (sliding && erasing!=null) {
                                 chooseErase(count);
-                                grid.showErase(key,x,event.getX());
+                                if (erasing!=null) grid.showErase(key,x,event.getX());
                             }
                         } else if ((id==13 || id==17) && (dir==1 || dir==3 || sliding)) {
                             slideCursor(event.getX()-x);
@@ -574,9 +591,7 @@ public class Keyboard extends InputMethodService {
                         if (id==13 && event.getActionMasked()==MotionEvent.ACTION_UP &&
                                 (sliding || dir==1 || dir==3)) slideCursor(event.getX()-x);
                         if (sliding && id==16) {
-                            String text=erasing;
-                            stopErase();
-                            if (text!=null && event.getActionMasked()==MotionEvent.ACTION_UP) erase(text);
+                            endErase(event.getActionMasked()==MotionEvent.ACTION_UP);
                         } else if (!sliding && !repeated && event.getActionMasked()==MotionEvent.ACTION_UP) {
                             if (dir==0) key.performClick();
                             else press(id,dir,grid.touchNeighbor);
@@ -737,34 +752,108 @@ public class Keyboard extends InputMethodService {
         return before==null ? "" : before.toString();
     }
 
+    private void startErase() {
+        eraseText=erasable();
+        erasing="";
+        erased=0;
+        // 範囲を選択していると、入れ直した文字で選択した分が消える。離すまで欄に触らない
+        CharSequence chosen=active() ? null : ic().getSelectedText(0);
+        eraseLive=chosen==null || chosen.length()==0;
+        toolbar.setVisibility(View.GONE);
+        eraseBar.setVisibility(View.VISIBLE);
+    }
+
+    /** 消す文字数を選び直し、入力欄の文にも映す。欄が変わっていたら取り消す。 */
     private void chooseErase(int count) {
-        String text=erasable();
-        int at=Engine.eraseStart(text,count);
-        erasing=text.substring(at);
-        String kept=text.substring(Math.max(0,at-60),at);
+        int at=Engine.eraseStart(eraseText,count);
+        if (eraseLive && !showErase(eraseText.length()-at)) {
+            stopErase();
+            refresh();
+            return;
+        }
+        erasing=eraseText.substring(at);
+        String kept=eraseText.substring(Math.max(0,at-60),at);
         // パスワードを帯に映さない
         if (password) eraseBar.show(kept.replaceAll("(?s).","•"),erasing.replaceAll("(?s).","•"));
         else eraseBar.show(kept,erasing);
     }
 
+    /** 末尾の length 文字を消したように見せる。減らしたら、消した分を入れ直す。未確定の間は、変換する前のかなで見せる。 */
+    private boolean showErase(int length) {
+        if (length==erased) return true;
+        InputConnection connection=ic();
+        // 送信などで欄が変わったあとに入れ直すと、送った文が戻ってしまう
+        if (connection==null || !eraseIntact()) return false;
+        int old=erased, end=eraseText.length();
+        if (!active()) {
+            erased=length;
+            return length>old ? connection.deleteSurroundingText(length-old,0) :
+                    connection.commitText(eraseText.substring(end-old,end-length),1);
+        }
+        erased=length;
+        if (length==0) {
+            display();
+            return true;
+        }
+        String head=eraseText.substring(0,end-length), tail=engine.reading.substring(engine.cursor);
+        connection.beginBatchEdit();
+        try {
+            if (!connection.setComposingText(head+tail,1)) return false;
+            if (!tail.isEmpty() && composingStart>=0)
+                connection.setSelection(composingStart+head.length(),composingStart+head.length());
+        } finally {
+            connection.endBatchEdit();
+        }
+        return true;
+    }
+
+    /** カーソルより前が、自分で書いたとおりになっている。 */
+    private boolean eraseIntact() {
+        String expected=erased>0 ? eraseText.substring(0,eraseText.length()-erased) : active() ? shownBeforeCaret() : eraseText;
+        CharSequence before=ic()==null ? null : ic().getTextBeforeCursor(Math.max(500,expected.length()),0);
+        if (before==null || !before.toString().endsWith(expected)) return false;
+        // 消す指示が効かない欄で入れ直すと、文字が増える
+        return active() || erased==0 || !before.toString().equals(eraseText);
+    }
+
+    /** 未確定のうち、カーソルより前に見せている分。 */
+    private String shownBeforeCaret() {
+        if (clauseIndex>=0) return String.join("",clauseTexts);
+        if (editing) return engine.reading.substring(0,engine.cursor);
+        return selected<choices.size() ? choices.get(selected) : "";
+    }
+
     private void stopErase() {
         if (erasing==null) return;
         erasing=null;
+        erased=0;
+        eraseEnd=SystemClock.uptimeMillis();
         eraseBar.setVisibility(View.GONE);
         toolbar.setVisibility(View.VISIBLE);
         grid.showErase(null,0,0);
         if (qwertyBoard!=null) qwertyBoard.showErase(null,0,0);
     }
 
-    /** 選んだ文字をまとめて消す。選んでいる間に欄が変わり、末尾が違っていたら何もしない。 */
-    private void erase(String text) {
-        if (ic()==null || text.isEmpty() || !erasable().endsWith(text)) return;
-        if (active()) {
+    /** ⌫ を離した。commit が false なら、元の文に戻す。選んでいる間に欄が変わり、末尾が違っていたら何もしない。 */
+    private void endErase(boolean commit) {
+        if (erasing==null) return;
+        String text=erasing;
+        if (!commit || text.isEmpty()) {
+            if (eraseLive) showErase(0);
+            stopErase();
+            refresh();
+            return;
+        }
+        boolean intact=eraseIntact();
+        stopErase();
+        if (!intact) {
+            refresh();
+        } else if (active()) {
             for (int i=0;i<text.length();i++) engine.delete();
             compose();
         } else {
-            undoLearning(text.length());
-            ic().deleteSurroundingText(text.length(),0);
+            undoLearning(eraseText.substring(Math.max(0,eraseText.length()-96)),text.length());
+            if (!eraseLive) ic().deleteSurroundingText(text.length(),0);
             refresh();
         }
     }
@@ -1032,24 +1121,16 @@ public class Keyboard extends InputMethodService {
             }
             @Override public void onKey(QwertyLayout.Key key) { handleQwertyKey(key); }
             @Override public void onSlideCursor(int delta) { move(delta,true); }
+            @Override public void onEraseStart() { if (ic()!=null) startErase(); }
             @Override public void onEraseProgress(View key,float startX,float currentX) {
                 float density=getResources().getDisplayMetrics().density;
                 int count=Engine.eraseCount(startX/density,currentX/density);
-                if (erasing==null && ic()!=null) {
-                    erasing="";
-                    toolbar.setVisibility(View.GONE);
-                    eraseBar.setVisibility(View.VISIBLE);
-                }
-                if (erasing!=null) {
-                    chooseErase(count);
-                    qwertyBoard.showErase(key,startX,currentX);
-                }
+                // 欄が変わって取り消されたら、指を離すまで何もしない
+                if (erasing==null) return;
+                chooseErase(count);
+                if (erasing!=null) qwertyBoard.showErase(key,startX,currentX);
             }
-            @Override public void onEraseEnd(boolean commit) {
-                String text=erasing;
-                stopErase();
-                if (commit && text!=null) erase(text);
-            }
+            @Override public void onEraseEnd(boolean commit) { endErase(commit); }
         });
         qwertyBoard.setVisibility(View.GONE);
         int height=grid.getLayoutParams()!=null ? grid.getLayoutParams().height : dp(240);
@@ -1264,6 +1345,8 @@ public class Keyboard extends InputMethodService {
     }
 
     private void display() {
+        // 消す範囲を選んでいる間に届いた変換結果は、戻したときに見せる
+        if (erasing!=null && erased>0) return;
         if (clauseIndex>=0) {
             StringBuilder text=new StringBuilder();
             int start=0;
@@ -1331,9 +1414,8 @@ public class Keyboard extends InputMethodService {
         return before==null ? "" : before.toString();
     }
 
-    private void undoLearning(int length) {
+    private void undoLearning(String before,int length) {
         if (privateField || !continuationEnabled()) return;
-        String before=beforeCursor();
         String trimmed=Learning.withoutMarks(before);
         if (length>before.length()-trimmed.length()) learning.undo(trimmed);
     }
@@ -1687,7 +1769,7 @@ public class Keyboard extends InputMethodService {
 
     private void handleDelete() {
         if (active()) { engine.delete(); compose(); }
-        else { undoLearning(1); sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL); refresh(); }
+        else { undoLearning(beforeCursor(),1); sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL); refresh(); }
     }
 
     private void handleSpace() {
