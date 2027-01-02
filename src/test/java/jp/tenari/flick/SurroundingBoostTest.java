@@ -90,4 +90,25 @@ public class SurroundingBoostTest {
         List<String> boosted = SurroundingBoost.boost(candidates, 1, "私のことは気にしないで", "");
         assertEquals(candidates, boosted);
     }
+
+    @Test public void ignoresMatchOnlyCoveredByHigherCandidate() {
+        List<String> candidates = Arrays.asList("二本松", "にほん", "日本", "二本");
+        assertEquals(candidates, SurroundingBoost.boost(candidates, 2, "二本松", ""));
+        assertEquals(Arrays.asList("二本松", "にほん", "二本", "日本"),
+                SurroundingBoost.boost(candidates, 2, "二本松で二本買った", ""));
+    }
+
+    @Test public void boostsRareWordFromExtrasOnlyWhenMatched() {
+        List<String> engineTop = Arrays.asList("周旋", "終戦", "秋扇");
+        List<String> lexiconSurfaces = Arrays.asList("周旋", "終戦", "鞦韆", "衆選");
+        SurroundingBoost.Result boosted = SurroundingBoost.boostWithExtras(
+                engineTop, lexiconSurfaces, 1, "公園の鞦韆。", "");
+        assertEquals(Arrays.asList("周旋", "鞦韆", "終戦", "秋扇"), boosted.candidates);
+        assertEquals(1, boosted.promotedCount);
+
+        SurroundingBoost.Result noMatch = SurroundingBoost.boostWithExtras(
+                engineTop, lexiconSurfaces, 1, "今日は晴れ", "");
+        assertEquals(engineTop, noMatch.candidates);
+        assertEquals(0, noMatch.promotedCount);
+    }
 }

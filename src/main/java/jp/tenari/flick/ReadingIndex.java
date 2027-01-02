@@ -507,6 +507,46 @@ final class ReadingIndex implements Closeable {
         return list;
     }
 
+    /** lexicon.dict（Mozc + SudachiDict）に登録されている読み完全一致の全表記を返す。 */
+    synchronized List<String> allSurfaces(String reading) {
+        if (closed || reading == null || reading.isEmpty() || lexReadings <= 0) return Collections.emptyList();
+        try {
+            byte[] target = reading.getBytes(StandardCharsets.UTF_8);
+            int lo = 0, hi = lexReadings - 1;
+            while (lo <= hi) {
+                int mid = (lo + hi) >>> 1;
+                smallLe.clear();
+                smallLe.limit(8);
+                BlockDictionary.readFully(lexiconChannel, rOffsPos + 4L * mid, smallLe);
+                int start = smallLe.getInt(0), end = smallLe.getInt(4);
+                int len = end - start;
+                if (len > strBuf.length) strBuf = new byte[len];
+                BlockDictionary.readFully(lexiconChannel, blobPos + Integer.toUnsignedLong(start), ByteBuffer.wrap(strBuf, 0, len));
+                int cmp = compareUnsigned(strBuf, len, target);
+                if (cmp == 0) {
+                    smallLe.clear();
+                    smallLe.limit(8);
+                    BlockDictionary.readFully(lexiconChannel, firstsPos + 4L * mid, smallLe);
+                    int first = smallLe.getInt(0), nextFirst = smallLe.getInt(4);
+                    if (first >= nextFirst) return Collections.emptyList();
+                    int count = nextFirst - first;
+                    ByteBuffer pairs = ByteBuffer.allocate(count * 8).order(ByteOrder.LITTLE_ENDIAN);
+                    BlockDictionary.readFully(lexiconChannel, pairsPos + 8L * Integer.toUnsignedLong(first), pairs);
+                    List<String> result = new ArrayList<>(count);
+                    for (int i = 0; i < count; i++) {
+                        String surface = readLexiconSurface(pairs.getInt(i * 8));
+                        if (!surface.isEmpty() && !hasControlChar(surface)) result.add(surface);
+                    }
+                    return result;
+                }
+                if (cmp < 0) lo = mid + 1;
+                else hi = mid - 1;
+            }
+        } catch (IOException ignored) {
+        }
+        return Collections.emptyList();
+    }
+
     private String readLexiconSurface(int surfaceId) throws IOException {
         smallLe.clear();
         smallLe.limit(8);

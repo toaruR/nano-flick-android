@@ -185,6 +185,11 @@ final class Engine implements Closeable {
         return dictionary.lookup(key);
     }
 
+    List<String> lexiconSurfaces(String reading) {
+        ReadingIndex idx = readingIndex;
+        return idx == null ? Collections.emptyList() : idx.allSurfaces(reading);
+    }
+
     List<Learning.Word> baseCorrections(String typed, String suffix) {
         ReadingIndex idx = readingIndex;
         return idx == null ? Collections.emptyList() : idx.baseMatches(typed, suffix);

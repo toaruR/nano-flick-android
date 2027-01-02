@@ -29,6 +29,7 @@ public class Keyboard extends InputMethodService {
     private String context="";
     private String surroundingBefore="";
     private String surroundingAfter="";
+    private int surroundingBoostCount;
     private SharedPreferences prefs;
     private Learning learning;
     private UserDictionary userDictionary;
@@ -133,6 +134,7 @@ public class Keyboard extends InputMethodService {
         context="";
         surroundingBefore="";
         surroundingAfter="";
+        surroundingBoostCount=0;
         engine.clear();
         editing = false;
         composingStart=-1;
@@ -1186,7 +1188,7 @@ public class Keyboard extends InputMethodService {
         boolean predicts=!privateField && clauseIndex<0 && first==0;
         List<Learning.Word> predictions=predicts ? userDictionary.predictions(word,choices.get(0),choices) :
                 Collections.emptyList();
-        int predictionPosition=predicts ? userDictionary.predictionPosition(word,choices) : -1;
+        int predictionPosition=predicts ? Math.min(choices.size(),userDictionary.predictionPosition(word,choices)+surroundingBoostCount) : -1;
         if (choices.size()>3 || expanded) {
             addChip(actions,expanded ? "⌃" : "⌄",0x00000000,theme.ink,20,dp(36),this::toggleCandidates)
                     .setContentDescription(expanded ? "候補一覧を閉じる" : "すべての候補を表示");
@@ -1476,7 +1478,7 @@ public class Keyboard extends InputMethodService {
         if (privateField || editing || word.length()>80) return;
         ReadingCorrections found=ReadingCorrections.forConversion(engine,learning,word,choices.get(0));
         found.likely.addAll(clauseCorrections);
-        int afterRegistered=Math.min(choices.size(),userDictionary.predictionPosition(word,choices));
+        int afterRegistered=Math.min(choices.size(),userDictionary.predictionPosition(word,choices)+surroundingBoostCount);
         readingCorrections=found.addTo(choices,afterRegistered);
     }
 
@@ -1568,6 +1570,7 @@ public class Keyboard extends InputMethodService {
     private void captureContext() {
         surroundingBefore="";
         surroundingAfter="";
+        surroundingBoostCount=0;
         context="";
         if (privateField || readingField) return;
         InputConnection connection=ic();
@@ -1855,10 +1858,15 @@ public class Keyboard extends InputMethodService {
     }
 
     private List<String> boostSurrounding(String reading,List<String> list) {
+        surroundingBoostCount=0;
         if (privateField || readingField || list.isEmpty()) return list;
         List<String> ordered=userDictionary.ranked(reading,list);
+        if (surroundingBefore.isEmpty() && surroundingAfter.isEmpty()) return ordered;
         int anchor=Math.max(1,userDictionary.predictionPosition(reading,ordered));
-        return SurroundingBoost.boost(ordered,anchor,surroundingBefore,surroundingAfter);
+        List<String> extras=engine.lexiconSurfaces(reading);
+        SurroundingBoost.Result result=SurroundingBoost.boostWithExtras(ordered,extras,anchor,surroundingBefore,surroundingAfter);
+        surroundingBoostCount=result.promotedCount;
+        return result.candidates;
     }
 
     private List<String> ranked(String reading,List<String> candidates) {

@@ -40,82 +40,136 @@ final class SurroundingBoost {
         return codePoints >= MIN_LENGTH && hasBoostScript;
     }
 
+    static final class Result {
+        final List<String> candidates;
+        final int promotedCount;
+
+        Result(List<String> candidates, int promotedCount) {
+            this.candidates = candidates;
+            this.promotedCount = promotedCount;
+        }
+    }
+
     /**
      * candidates の index >= max(1, insertAt) から、before/after に出現する対象候補を
-     * 最大 MAX_BOOST 件だけカーソルに近い順で insertAt へ引き上げる。index 0 は絶対に動かさない。
+     * 最大 MAX_BOOST 件だけカーソルに近い順・長語優先で insertAt へ引き上げる。index 0 は絶対に動かさない。
      */
     static List<String> boost(List<String> candidates, int insertAt, String before, String after) {
-        if (candidates == null || candidates.size() <= 1) return candidates;
+        return boostWithExtras(candidates, Collections.emptyList(), insertAt, before, after).candidates;
+    }
+
+    /**
+     * candidates に加えて extras（lexicon.dict の難読語等）も照合し、一致したものだけを最大 MAX_BOOST 件引き上げる。
+     * 未一致の extras は候補へ追加しない。
+     */
+    static Result boostWithExtras(List<String> candidates, List<String> extras, int insertAt, String before, String after) {
+        if (candidates == null || candidates.isEmpty()) return new Result(candidates, 0);
         String head = clipBefore(before);
         String tail = clipAfter(after);
-        if (head.isEmpty() && tail.isEmpty()) return candidates;
+        if (head.isEmpty() && tail.isEmpty()) return new Result(candidates, 0);
 
         int anchor = Math.max(1, Math.min(insertAt, candidates.size()));
-        if (anchor >= candidates.size()) return candidates;
-
+        List<String> higher = candidates.subList(0, anchor);
+        Set<String> seen = new HashSet<>(candidates);
         List<Match> matches = new ArrayList<>();
+        int order = 0;
+
         for (int i = anchor; i < candidates.size(); i++) {
             String candidate = candidates.get(i);
-            if (!isEligible(candidate)) continue;
-            int distance = nearestDistance(head, tail, candidate);
-            if (distance >= 0) matches.add(new Match(i, distance, candidate.codePointCount(0, candidate.length())));
+            Match m = matchIfEligible(candidate, i, order, higher, head, tail);
+            if (m != null) { matches.add(m); order++; }
         }
-        if (matches.isEmpty()) return candidates;
+        if (extras != null) {
+            for (String extra : extras) {
+                if (extra == null || !seen.add(extra)) continue;
+                Match m = matchIfEligible(extra, -1, order, higher, head, tail);
+                if (m != null) { matches.add(m); order++; }
+            }
+        }
+        if (matches.isEmpty()) return new Result(candidates, 0);
 
         matches.sort((a, b) -> {
             int byDist = Integer.compare(a.distance, b.distance);
             if (byDist != 0) return byDist;
             int byLen = Integer.compare(b.length, a.length);
-            return byLen != 0 ? byLen : Integer.compare(a.index, b.index);
+            return byLen != 0 ? byLen : Integer.compare(a.order, b.order);
         });
         int count = Math.min(MAX_BOOST, matches.size());
-        boolean[] promoted = new boolean[candidates.size()];
-        List<String> result = new ArrayList<>(candidates.size());
+        boolean[] promotedExisting = new boolean[candidates.size()];
+        List<String> result = new ArrayList<>(candidates.size() + count);
         for (int i = 0; i < anchor; i++) result.add(candidates.get(i));
         for (int i = 0; i < count; i++) {
-            int idx = matches.get(i).index;
-            promoted[idx] = true;
-            result.add(candidates.get(idx));
+            Match m = matches.get(i);
+            if (m.existingIndex >= 0) promotedExisting[m.existingIndex] = true;
+            result.add(m.text);
         }
         for (int i = anchor; i < candidates.size(); i++) {
-            if (!promoted[i]) result.add(candidates.get(i));
+            if (!promotedExisting[i]) result.add(candidates.get(i));
         }
-        return result;
+        return new Result(result, count);
     }
 
-    private static int nearestDistance(String before, String after, String candidate) {
+    private static Match matchIfEligible(String candidate, int existingIndex, int order,
+            List<String> higher, String head, String tail) {
+        if (!isEligible(candidate)) return null;
+        List<String> covering = null;
+        for (String top : higher) {
+            if (top.length() > candidate.length() && top.contains(candidate)) {
+                if (covering == null) covering = new ArrayList<>();
+                covering.add(top);
+            }
+        }
+        int distance = nearestDistance(head, tail, candidate, covering);
+        if (distance < 0) return null;
+        return new Match(candidate, existingIndex, distance, candidate.codePointCount(0, candidate.length()), order);
+    }
+
+    private static int nearestDistance(String before, String after, String candidate, List<String> covering) {
         int best = Integer.MAX_VALUE;
         if (!before.isEmpty()) {
-            int idx = lastMatch(before, candidate);
+            int idx = lastMatch(before, candidate, covering);
             if (idx >= 0) best = Math.min(best, before.length() - (idx + candidate.length()));
         }
         if (!after.isEmpty()) {
-            int idx = firstMatch(after, candidate);
+            int idx = firstMatch(after, candidate, covering);
             if (idx >= 0) best = Math.min(best, idx);
         }
         return best == Integer.MAX_VALUE ? -1 : best;
     }
 
-    private static int firstMatch(String text, String needle) {
+    private static int firstMatch(String text, String needle, List<String> covering) {
         int from = 0;
         while (from <= text.length() - needle.length()) {
             int idx = text.indexOf(needle, from);
             if (idx < 0) return -1;
-            if (hasValidBoundaries(text, idx, needle)) return idx;
+            if (hasValidBoundaries(text, idx, needle) && !isCovered(text, idx, needle.length(), covering)) return idx;
             from = idx + 1;
         }
         return -1;
     }
 
-    private static int lastMatch(String text, String needle) {
+    private static int lastMatch(String text, String needle, List<String> covering) {
         int from = text.length() - needle.length();
         while (from >= 0) {
             int idx = text.lastIndexOf(needle, from);
             if (idx < 0) return -1;
-            if (hasValidBoundaries(text, idx, needle)) return idx;
+            if (hasValidBoundaries(text, idx, needle) && !isCovered(text, idx, needle.length(), covering)) return idx;
             from = idx - 1;
         }
         return -1;
+    }
+
+    private static boolean isCovered(String text, int start, int length, List<String> covering) {
+        if (covering == null) return false;
+        int end = start + length;
+        for (String top : covering) {
+            int minStart = Math.max(0, end - top.length());
+            int maxStart = Math.min(start, text.length() - top.length());
+            for (int h = minStart; h <= maxStart; h++) {
+                if (text.regionMatches(h, top, 0, top.length())) return true;
+            }
+        }
+        return false;
     }
 
     private static boolean hasValidBoundaries(String text, int index, String needle) {
@@ -141,14 +195,18 @@ final class SurroundingBoost {
     }
 
     private static final class Match {
-        final int index;
+        final String text;
+        final int existingIndex;
         final int distance;
         final int length;
+        final int order;
 
-        Match(int index, int distance, int length) {
-            this.index = index;
+        Match(String text, int existingIndex, int distance, int length, int order) {
+            this.text = text;
+            this.existingIndex = existingIndex;
             this.distance = distance;
             this.length = length;
+            this.order = order;
         }
     }
 }
