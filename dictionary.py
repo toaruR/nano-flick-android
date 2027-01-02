@@ -125,6 +125,8 @@ def build():
     write_blocks(out / 'words.mmap')
     for name in ['dictionaries', 'unicode', 'emojibase', 'mozc', 'apache-2.0', 'ggml', 'rust-crates', 'sudachidict', 'mozc-dictionary', 'mozc-single-kanji']:
         shutil.copy(ios / 'App/Licenses' / (name + '.txt'), out)
+    for name in ['cc-by-sa-4.0.txt', 'edrdg-licence.html', 'edrdg-jmdict.html']:
+        shutil.copy(ios / 'App/Licenses' / name, out)
     shutil.copy(ios / 'LICENSE', out)
 
 

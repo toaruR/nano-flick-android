@@ -194,4 +194,6 @@ cd src-android
 
 このリポジトリのコードは [MIT](LICENSE)。**APK に入る[辞書](https://github.com/toaruR/nano-flick/blob/main/Dictionaries/README.md)は MIT ではなく**、ファイルごとに CC BY-SA 4.0 などに従う。辞書、変換エンジン、モデル、ライブラリの条件は、アプリの「辞書とライセンス」で読める。
 
+配布版と同じ加工済みの `words.mmap` は、[辞書データのリリース](https://github.com/toaruR/nano-flick/releases/tag/dictionary-data-v1.0.0-34)から、アカウントや購入なしで取得できる。
+
 「テナリフリック」の名前とアイコンは MIT の対象に含めない。作り変えた版を配るときは、別の名前とアイコンを使う。
