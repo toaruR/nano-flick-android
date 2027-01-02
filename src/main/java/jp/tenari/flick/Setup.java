@@ -18,6 +18,9 @@ import android.view.inputmethod.InputMethodManager;
 
 import android.widget.*;
 import java.io.*;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -345,7 +348,9 @@ public class Setup extends Activity {
 
     private void licenses() {
         StringBuilder text=new StringBuilder("mitsume-engine / mitsume-v1-nano (Apache-2.0)\n\n");
-        for (String file:new String[]{"LICENSE","dictionaries.txt","unicode.txt","mozc.txt","emojibase.txt","apache-2.0.txt","ggml.txt","rust-crates.txt","sudachidict.txt","mozc-dictionary.txt","mozc-single-kanji.txt"}) {
+        List<String> files=new ArrayList<>(Arrays.asList("LICENSE","dictionaries.txt","unicode.txt","mozc.txt","emojibase.txt","apache-2.0.txt","ggml.txt","rust-crates.txt","sudachidict.txt","mozc-dictionary.txt","mozc-single-kanji.txt"));
+        if (Store.ENABLED) files.add(2,"play-libraries.txt");
+        for (String file:files) {
             try (BufferedReader r=new BufferedReader(new InputStreamReader(getAssets().open(file)))) {
                 String line;
                 while ((line=r.readLine())!=null) text.append(line).append('\n');
