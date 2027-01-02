@@ -17,7 +17,18 @@ final class BoardPicture extends Drawable {
     private final Paint paint=new Paint(Paint.FILTER_BITMAP_FLAG);
     private final Rect src=new Rect();
 
-    BoardPicture(Bitmap image) { this.image=image; }
+    BoardPicture(Bitmap image) { this(image,KeyboardTheme.LIGHT.pictureVeil); }
+
+    BoardPicture(Bitmap image,int veilColor) {
+        this.image=image;
+        veil.setColor(veilColor);
+    }
+
+    void setVeilColor(int color) {
+        if (veil.getColor()==color) return;
+        veil.setColor(color);
+        invalidateSelf();
+    }
 
     private static AtomicFile file(Context context) {
         return new AtomicFile(new File(context.getNoBackupFilesDir(),"board-picture.png"));
@@ -114,7 +125,6 @@ final class BoardPicture extends Drawable {
     }
 
     private final Paint veil=new Paint();
-    { veil.setColor(0x3dffffff); }
 
     @Override public void setAlpha(int alpha) { paint.setAlpha(alpha); }
     @Override public void setColorFilter(ColorFilter filter) { paint.setColorFilter(filter); }

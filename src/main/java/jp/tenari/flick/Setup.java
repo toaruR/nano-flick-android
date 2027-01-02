@@ -278,24 +278,28 @@ public class Setup extends Activity {
         removePicture.setVisibility(image==null ? View.GONE : View.VISIBLE);
         removePicture.setEnabled(!savingPicture);
         if (image==null) return;
+        KeyboardTheme theme=KeyboardTheme.of(this);
         LinearLayout sample=new LinearLayout(this);
         sample.setOrientation(LinearLayout.VERTICAL);
         sample.setPadding(dp(2),dp(2),dp(2),dp(2));
-        sample.setBackground(new BoardPicture(image));
+        sample.setBackground(new BoardPicture(image,theme.pictureVeil));
         java.util.List<TextView> previewKeys=new java.util.ArrayList<>();
+        java.util.List<Integer> previewKinds=new java.util.ArrayList<>();
         for (String[] row : new String[][]{{"数英","あ","か","さ","⌫"},{"読み","た","な","は","空白"}}) {
             LinearLayout keyRow=new LinearLayout(this);
             sample.addView(keyRow,-1,dp(47));
-            for (String key : row) {
+            for (int i=0;i<row.length;i++) {
+                String key=row[i];
                 TextView tile=new TextView(this);
                 tile.setText(key);
                 tile.setGravity(Gravity.CENTER);
                 tile.setTextSize(key.length()>1 ? 13 : 20);
-                tile.setTextColor(0xff152a40);
+                tile.setTextColor(theme.ink);
                 LinearLayout.LayoutParams bounds=new LinearLayout.LayoutParams(0,-1,1);
                 bounds.setMargins(dp(2),dp(2),dp(2),dp(2));
                 keyRow.addView(tile,bounds);
                 previewKeys.add(tile);
+                previewKinds.add(i==0 || i==row.length-1 ? KeyboardTheme.KEY_FUNC : KeyboardTheme.KEY_CHAR);
             }
         }
         pictureOptions.addView(sample,-1,-2);
@@ -307,7 +311,9 @@ public class Setup extends Activity {
             @Override public void onProgressChanged(SeekBar bar,int value,boolean user) {
                 int percent=value+50;
                 label.setText("キーの濃さ "+percent+"%");
-                for (TextView tile:previewKeys) tile.setBackgroundColor(Color.argb(percent*255/100,255,255,255));
+                for (int i=0;i<previewKeys.size();i++) {
+                    previewKeys.get(i).setBackgroundColor(theme.keyFill(previewKinds.get(i),false,false,percent));
+                }
                 if (user) prefs.edit().putInt(BoardPicture.OPACITY,percent).apply();
             }
             @Override public void onStartTrackingTouch(SeekBar bar) {}
@@ -317,7 +323,9 @@ public class Setup extends Activity {
         opacity.setEnabled(canAdjust);
         if (opacity.getProgress()==0) {
             label.setText("キーの濃さ 50%");
-            for (TextView tile:previewKeys) tile.setBackgroundColor(0x7fffffff);
+            for (int i=0;i<previewKeys.size();i++) {
+                previewKeys.get(i).setBackgroundColor(theme.keyFill(previewKinds.get(i),false,false,50));
+            }
         }
         pictureOptions.addView(opacity);
     }
@@ -336,13 +344,22 @@ public class Setup extends Activity {
     }
 
     private void licenses() {
-        StringBuilder text=new StringBuilder("mitsume-engine / mitsume-v1-nano (Apache-2.0)\nAndroid 版では辞書を読み別に再編し、候補を追加しています。\nCC BY-SA 辞書を含む元の辞書データは公開リポジトリ（https://github.com/toaruR/nano-flick）で配布しています。\n");
+        StringBuilder text=new StringBuilder("mitsume-engine / mitsume-v1-nano (Apache-2.0)\n\n");
         for (String file:new String[]{"LICENSE","dictionaries.txt","unicode.txt","mozc.txt","emojibase.txt","apache-2.0.txt","ggml.txt","rust-crates.txt","sudachidict.txt","mozc-dictionary.txt","mozc-single-kanji.txt"}) {
             try (BufferedReader r=new BufferedReader(new InputStreamReader(getAssets().open(file)))) {
                 String line;
                 while ((line=r.readLine())!=null) text.append(line).append('\n');
             } catch (IOException e) { text.append(e.getMessage()); }
         }
-        new AlertDialog.Builder(this).setMessage(text).setPositiveButton("閉じる",null).show();
+        AlertDialog.Builder dialog=new AlertDialog.Builder(this).setTitle("辞書とライセンス")
+                .setMessage(text).setPositiveButton("閉じる",null);
+        try {
+            PackageInfo info=getPackageManager().getPackageInfo(getPackageName(),0);
+            long code=Build.VERSION.SDK_INT>=28 ? info.getLongVersionCode() : info.versionCode;
+            String url="https://github.com/toaruR/nano-flick/releases/tag/dictionary-data-v"+info.versionName+"-"+code;
+            dialog.setNeutralButton("加工辞書を入手",(d,i) -> openPage(url));
+        } catch (PackageManager.NameNotFoundException ignored) {}
+        TextView message=dialog.show().findViewById(android.R.id.message);
+        if (message!=null) android.text.util.Linkify.addLinks(message,android.text.util.Linkify.WEB_URLS);
     }
 }

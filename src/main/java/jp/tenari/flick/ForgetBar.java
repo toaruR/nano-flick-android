@@ -12,14 +12,14 @@ import java.util.List;
 
 /** 学習した候補を長押ししたときに、候補の帯の代わりに出す。消してよいか尋ねる。 */
 final class ForgetBar extends LinearLayout {
-    private static final int INK = 0xff152a40;
-    private static final int DANGER = 0xffd63c32;
-    private static final int BUTTON = 0xffeef4fb;
-
     private final TextView question;
+    private final TextView cancelButton;
+    private final TextView forgetButton;
+    private KeyboardTheme theme;
 
     ForgetBar(Context context, Runnable onForget, Runnable onCancel) {
         super(context);
+        theme = KeyboardTheme.of(context);
         setOrientation(HORIZONTAL);
         setGravity(Gravity.CENTER_VERTICAL);
         setVisibility(GONE);
@@ -29,7 +29,7 @@ final class ForgetBar extends LinearLayout {
 
         question = new TextView(context);
         question.setGravity(Gravity.CENTER_VERTICAL);
-        question.setTextColor(INK);
+        question.setTextColor(theme.ink);
         question.setSingleLine(true);
         question.setEllipsize(TextUtils.TruncateAt.MIDDLE);
         question.setAutoSizeTextTypeUniformWithConfiguration(11, 15, 1, TypedValue.COMPLEX_UNIT_SP);
@@ -37,11 +37,25 @@ final class ForgetBar extends LinearLayout {
         questionLayout.rightMargin = Math.round(6 * density);
         addView(question, questionLayout);
 
-        addView(action(context, "やめる", INK, density, onCancel), buttonLayout(density));
-        addView(action(context, "消す", DANGER, density, onForget), buttonLayout(density));
+        cancelButton = action(context, "やめる", theme.ink, theme.chip, density, onCancel);
+        forgetButton = action(context, "消す", theme.danger, theme.chip, density, onForget);
+        addView(cancelButton, buttonLayout(density));
+        addView(forgetButton, buttonLayout(density));
     }
 
-    private static TextView action(Context context, String label, int color, float density, Runnable run) {
+    void setTheme(KeyboardTheme theme) {
+        this.theme = theme;
+        question.setTextColor(theme.ink);
+        recolor(cancelButton, theme.ink, theme.chip);
+        recolor(forgetButton, theme.danger, theme.chip);
+    }
+
+    private static void recolor(TextView button, int textColor, int bgColor) {
+        button.setTextColor(textColor);
+        ((GradientDrawable) button.getBackground()).setColor(bgColor);
+    }
+
+    private static TextView action(Context context, String label, int color, int bgColor, float density, Runnable run) {
         TextView button = new TextView(context);
         button.setText(label);
         button.setTextColor(color);
@@ -54,7 +68,7 @@ final class ForgetBar extends LinearLayout {
         int pad = Math.round(12 * density);
         button.setPadding(pad, 0, pad, 0);
         GradientDrawable background = new GradientDrawable();
-        background.setColor(BUTTON);
+        background.setColor(bgColor);
         background.setCornerRadius(6 * density);
         button.setBackground(background);
         button.setOnClickListener(v -> run.run());

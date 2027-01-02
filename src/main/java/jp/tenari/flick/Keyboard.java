@@ -2,8 +2,11 @@ package jp.tenari.flick;
 
 import android.content.*;
 import android.content.res.AssetFileDescriptor;
+import android.content.res.ColorStateList;
+import android.content.res.Configuration;
 import android.graphics.drawable.GradientDrawable;
 import android.inputmethodservice.InputMethodService;
+import android.os.Build;
 import android.os.SystemClock;
 import android.text.SpannableString;
 import android.text.Spanned;
@@ -80,7 +83,8 @@ public class Keyboard extends InputMethodService {
     private long resetConfirmUntil;
     private boolean privateField, password, readingField, editing;
     private String word = "";
-    private static final int INK = 0xff152a40, BLUE = 0xff145997;
+    private KeyboardTheme theme = KeyboardTheme.LIGHT;
+    private BoardPicture boardPicture;
 
     private static final class ClauseAction {
         final int delta;
@@ -202,6 +206,8 @@ public class Keyboard extends InputMethodService {
 
     @Override public boolean onEvaluateFullscreenMode() { return false; }
     @Override public View onCreateInputView() {
+        theme = KeyboardTheme.of(this);
+        boardPicture = null;
         FrameLayout root = new FrameLayout(this);
         board = new LinearLayout(this) {
             // 背景は残し、キーと候補だけをガイドの形にくり抜く
@@ -213,7 +219,7 @@ public class Keyboard extends InputMethodService {
             }
         };
         board.setOrientation(LinearLayout.VERTICAL);
-        board.setBackgroundColor(0xffd9e2ed);
+        board.setBackgroundColor(theme.boardBg);
         if (android.os.Build.VERSION.SDK_INT >= 35) {
             root.setOnApplyWindowInsetsListener((v,insets) -> {
                 navInsetBottom=insets.getInsets(WindowInsets.Type.navigationBars()).bottom;
@@ -243,11 +249,13 @@ public class Keyboard extends InputMethodService {
         heightControl=new LinearLayout(this);
         heightControl.setGravity(Gravity.CENTER_VERTICAL);
         heightValue=new TextView(this);
+        heightValue.setTextColor(theme.ink);
         heightValue.setPadding(dp(8),0,0,0);
         heightControl.addView(heightValue,dp(92),-2);
         heightSlider=new SeekBar(this);
         heightSlider.setMax(85);
         heightSlider.setContentDescription("キーボードの高さ");
+        applySliderTheme();
         heightSlider.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override public void onProgressChanged(SeekBar bar,int value,boolean user) {
                 if (user) {
@@ -309,18 +317,22 @@ public class Keyboard extends InputMethodService {
 
     @Override public void onStartInputView(EditorInfo info, boolean restarting) {
         super.onStartInputView(info,restarting);
+        syncTheme(KeyboardTheme.isDark(getResources().getConfiguration()));
         grid.reload();
         changingHeight=false;
         heightTracking=false;
         updateHeight();
         android.graphics.Bitmap image=BoardPicture.load(this);
-        board.setBackground(image==null ? new android.graphics.drawable.ColorDrawable(0xffd9e2ed) : new BoardPicture(image));
+        boardPicture=image==null ? null : new BoardPicture(image,theme.pictureVeil);
+        board.setBackground(boardPicture==null ? new android.graphics.drawable.ColorDrawable(theme.boardBg) : boardPicture);
+        applyBarScrims(boardPicture!=null);
         grid.pictureOpacity=image==null ? 0 : prefs.getInt(BoardPicture.OPACITY,BoardPicture.DEFAULT_OPACITY);
         grid.invalidate();
         if (qwertyBoard!=null) {
             qwertyBoard.pictureOpacity=grid.pictureOpacity;
             qwertyBoard.invalidate();
         }
+        applyWindowNavigationBar();
         refresh();
     }
 
@@ -330,14 +342,22 @@ public class Keyboard extends InputMethodService {
         forgetting=null;
         if (board!=null) {
             closeSymbols();
-            board.setBackgroundColor(0xffd9e2ed);
+            boardPicture=null;
+            board.setBackgroundColor(theme.boardBg);
+            applyBarScrims(false);
             grid.pictureOpacity=0;
             if (qwertyBoard!=null) qwertyBoard.pictureOpacity=0;
         }
     }
 
+    @Override public void onConfigurationChanged(Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        syncTheme(KeyboardTheme.isDark(newConfig));
+    }
+
     @Override public void onWindowShown() {
         super.onWindowShown();
+        applyWindowNavigationBar();
         if (navigationDecor!=null || getWindow()==null || getWindow().getWindow()==null) return;
         navigationDecor=getWindow().getWindow().getDecorView();
         // Android has no public per-button visibility callback for the system bar.
@@ -345,6 +365,74 @@ public class Keyboard extends InputMethodService {
         systemBackId=getResources().getIdentifier("input_method_nav_back","id","android");
         systemSwitcherId=getResources().getIdentifier("input_method_nav_ime_switcher","id","android");
         navigationDecor.getViewTreeObserver().addOnPreDrawListener(navigationVisibility);
+    }
+
+    private void syncTheme(boolean dark) {
+        KeyboardTheme next=KeyboardTheme.of(dark);
+        if (theme==next) {
+            applyWindowNavigationBar();
+            return;
+        }
+        theme=next;
+        if (board==null) return;
+        applyThemeToViews();
+    }
+
+    private void applyThemeToViews() {
+        if (grid!=null) grid.setTheme(theme);
+        if (qwertyBoard!=null) qwertyBoard.setTheme(theme);
+        if (flickGuide!=null) flickGuide.setTheme(theme);
+        if (symbolPicker!=null) symbolPicker.setTheme(theme);
+        if (eraseBar!=null) eraseBar.setTheme(theme);
+        if (forgetBar!=null) forgetBar.setTheme(theme);
+        keys.forEach((id,key) -> key.setTextColor(id==20 ? theme.accentText : theme.ink));
+        if (heightValue!=null) heightValue.setTextColor(theme.ink);
+        applySliderTheme();
+        if (boardPicture!=null) boardPicture.setVeilColor(theme.pictureVeil);
+        else board.setBackgroundColor(theme.boardBg);
+        applyBarScrims(boardPicture!=null);
+        applyWindowNavigationBar();
+        if (active() && clauseIndex>=0 && ic()!=null) display();
+        if (!symbolsOpen) refresh();
+    }
+
+    private void applySliderTheme() {
+        if (heightSlider==null) return;
+        ColorStateList accent=ColorStateList.valueOf(theme.accentIcon);
+        heightSlider.setProgressTintList(accent);
+        heightSlider.setThumbTintList(accent);
+        heightSlider.setProgressBackgroundTintList(ColorStateList.valueOf(theme.inkSecondary));
+    }
+
+    private void applyBarScrims(boolean hasPicture) {
+        int color=hasPicture ? theme.barScrimOnPicture : 0x00000000;
+        if (toolbar!=null) toolbar.setBackgroundColor(color);
+        if (adjustActions!=null) adjustActions.setBackgroundColor(color);
+        if (adjustTools!=null) adjustTools.setBackgroundColor(color);
+        if (heightControl!=null) heightControl.setBackgroundColor(color);
+        if (eraseBar!=null) eraseBar.setBackgroundColor(color);
+        if (forgetBar!=null) forgetBar.setBackgroundColor(color);
+    }
+
+    @SuppressWarnings("deprecation")
+    private void applyWindowNavigationBar() {
+        if (getWindow()==null || getWindow().getWindow()==null) return;
+        Window window=getWindow().getWindow();
+        if (Build.VERSION.SDK_INT < 35) window.setNavigationBarColor(theme.boardBg);
+        if (Build.VERSION.SDK_INT >= 30) {
+            WindowInsetsController controller=window.getInsetsController();
+            if (controller!=null) {
+                controller.setSystemBarsAppearance(
+                        theme.dark ? 0 : WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS,
+                        WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS);
+            }
+        } else if (Build.VERSION.SDK_INT >= 27) {
+            View decor=window.getDecorView();
+            int flags=decor.getSystemUiVisibility();
+            if (theme.dark) flags &= ~View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+            else flags |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+            decor.setSystemUiVisibility(flags);
+        }
     }
 
     @Override public void onWindowHidden() {
@@ -496,11 +584,11 @@ public class Keyboard extends InputMethodService {
         undoButton.setAlpha(grid.canUndo() ? 1 : .4f);
     }
 
-    private TextView tile(int color, int size) {
+    private TextView tile(int color, int textColor, int size) {
         TextView t = new TextView(this);
         t.setGravity(Gravity.CENTER);
         t.setTextSize(size);
-        t.setTextColor(color==BLUE ? -1 : INK);
+        t.setTextColor(textColor);
         t.setSingleLine();
         t.setClickable(true);
         GradientDrawable shape = new GradientDrawable();
@@ -511,14 +599,14 @@ public class Keyboard extends InputMethodService {
     }
 
     private void addKey(int id) {
-        int color=id==20 ? BLUE : id<12 ? -1 : 0xffc2d2e4;
-        TextView key=tile(color,16);
+        int kind=id==20 ? KeyboardTheme.KEY_COMMIT : id<12 ? KeyboardTheme.KEY_CHAR : KeyboardTheme.KEY_FUNC;
+        TextView key=tile(theme.keyColor(kind),theme.keyTextColor(kind),16);
         keys.put(id,key);
         if (id==12) key.setContentDescription("数字・英字・かなを切り替える");
         if (id==13) key.setContentDescription("読みを直す");
         if (id==14) key.setContentDescription("絵文字");
         if (id==15) key.setContentDescription("顔文字");
-        grid.add(key,color,id);
+        grid.add(key,kind,id);
         key.setOnClickListener(v -> press(id,0,grid.touchNeighbor));
         key.setOnTouchListener(new View.OnTouchListener() {
             float x,y;
@@ -885,11 +973,11 @@ public class Keyboard extends InputMethodService {
     }
 
     private void chip(String text,boolean primary,Runnable action) {
-        addChip(strip,text,primary ? BLUE : 0xffeef4fb,17,-2,action);
+        addChip(strip,text,primary ? theme.accent : theme.chip,primary ? theme.accentText : theme.ink,17,-2,action);
     }
 
-    private TextView addChip(LinearLayout row,String text,int color,int size,int width,Runnable action) {
-        TextView button=tile(color,size);
+    private TextView addChip(LinearLayout row,String text,int color,int textColor,int size,int width,Runnable action) {
+        TextView button=tile(color,textColor,size);
         button.setText(text);
         if (width==-2) button.setPadding(dp(12),0,dp(12),0);
         button.setOnClickListener(v -> { if (ic()!=null) action.run(); });
@@ -900,7 +988,7 @@ public class Keyboard extends InputMethodService {
     }
 
     private TextView adjustChip(LinearLayout row,String text,boolean primary,Runnable action) {
-        TextView button=addChip(row,text,primary ? BLUE : 0xffeef4fb,16,0,action);
+        TextView button=addChip(row,text,primary ? theme.accent : theme.chip,primary ? theme.accentText : theme.ink,16,0,action);
         LinearLayout.LayoutParams layout=(LinearLayout.LayoutParams)button.getLayoutParams();
         layout.weight=1;
         layout.height=dp(44);
@@ -922,14 +1010,15 @@ public class Keyboard extends InputMethodService {
             } else {
                 TextView notice=new TextView(this);
                 notice.setText("調整はロック中（アプリで確認）");
-                notice.setTextColor(INK);
+                notice.setTextColor(theme.ink);
                 notice.setTextSize(12);
                 notice.setGravity(Gravity.CENTER_VERTICAL);
                 notice.setPadding(dp(8),0,dp(4),0);
                 strip.addView(notice,-2,dp(34));
                 boolean confirming=SystemClock.uptimeMillis()<resetConfirmUntil;
                 addChip(actions,confirming ? "もう一度押す" : "標準に戻す",
-                        confirming ? BLUE : 0xffeef4fb,13,-2,() -> {
+                        confirming ? theme.accent : theme.chip,
+                        confirming ? theme.accentText : theme.ink,13,-2,() -> {
                     long now=SystemClock.uptimeMillis();
                     if (now<resetConfirmUntil) {
                         grid.resetAllAndSave();
@@ -941,7 +1030,7 @@ public class Keyboard extends InputMethodService {
                     }
                     refresh();
                 });
-                addChip(actions,"閉じる",0xffeef4fb,13,-2,() -> {
+                addChip(actions,"閉じる",theme.chip,theme.ink,13,-2,() -> {
                     adjustLocked=false;
                     resetConfirmUntil=0;
                     refresh();
@@ -955,7 +1044,7 @@ public class Keyboard extends InputMethodService {
                 TextView item=candidate(prediction.text,false,false);
                 item.setOnClickListener(v -> acceptPrediction(prediction));
                 attachHold(item,LearnedCandidate.continuation(prediction.text));
-                strip.addView(item,-2,dp(34));
+                addStripCandidate(item);
             }
             idleActions();
             return;
@@ -963,14 +1052,16 @@ public class Keyboard extends InputMethodService {
         if (!isQwertyActive()) {
             LinearLayout slots=new LinearLayout(this);
             GradientDrawable pill=new GradientDrawable();
-            pill.setColor(0xffd0d5df);
+            pill.setColor(theme.slotTrack);
             pill.setCornerRadius(dp(18));
             slots.setBackground(pill);
             strip.addView(slots,-2,dp(34));
             for (int i=0;i<Board.SLOT_COUNT;i++) {
                 int slot=i;
                 boolean current=grid.slot()==slot;
-                TextView button=addChip(slots,String.valueOf(slot+1),current ? 0xffbcc1ca : 0xffd0d5df,14,dp(30),
+                TextView button=addChip(slots,String.valueOf(slot+1),
+                        current ? theme.slotActive : theme.slotTrack,
+                        current ? theme.ink : theme.inkSecondary,14,dp(30),
                         () -> { grid.selectSlot(slot); updateHeight(); refresh(); });
                 button.setContentDescription("盤面 "+(slot+1));
                 button.setSelected(current);
@@ -980,7 +1071,7 @@ public class Keyboard extends InputMethodService {
     }
 
     private void idleActions() {
-        inputSwitcher=addChip(actions,"🌍",0xffd9e2ed,16,dp(36),
+        inputSwitcher=addChip(actions,"🌍",0x00000000,theme.ink,16,dp(36),
                 () -> getSystemService(InputMethodManager.class).showInputMethodPicker());
         inputSwitcher.setContentDescription("入力方式を切り替える");
         closeButton=toolbarIcon("キーボードを閉じる",false,this::closeKeyboard);
@@ -1008,7 +1099,7 @@ public class Keyboard extends InputMethodService {
                 canvas.translate(getWidth()/2f,getHeight()/2f);
                 float unit=getResources().getDisplayMetrics().density;
                 canvas.scale(unit,unit);
-                paint.setColor(BLUE);
+                paint.setColor(theme.accentIcon);
                 paint.setStrokeWidth(1.5f);
                 paint.setStyle(android.graphics.Paint.Style.STROKE);
                 if (adjust) {
@@ -1037,17 +1128,22 @@ public class Keyboard extends InputMethodService {
         return icon;
     }
 
+    private void addStripCandidate(TextView item) {
+        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-2,dp(34));
+        lp.setMargins(dp(2),0,dp(2),0);
+        strip.addView(item,lp);
+    }
+
     private TextView candidate(String text,boolean current,boolean inGrid) {
-        TextView button=tile(-1,16);
+        int bg=current ? theme.candidateCurrentBg : inGrid ? theme.candidateGridBg : 0x00000000;
+        int fg=current ? theme.candidateCurrentText : theme.ink;
+        TextView button=tile(bg,fg,16);
         button.setText(text);
         button.setEllipsize(android.text.TextUtils.TruncateAt.END);
         button.setMaxWidth(inGrid ? Integer.MAX_VALUE : Math.max(dp(36),board.getWidth()-dp(64)));
         button.setPadding(dp(10),0,dp(10),0);
-        button.setTextColor(INK);
         if (inGrid) button.setAutoSizeTextTypeUniformWithConfiguration(12,16,1,android.util.TypedValue.COMPLEX_UNIT_SP);
         button.setTypeface(android.graphics.Typeface.DEFAULT,current ? android.graphics.Typeface.BOLD : android.graphics.Typeface.NORMAL);
-        GradientDrawable background=(GradientDrawable)button.getBackground();
-        background.setColor(current ? -1 : inGrid ? 0xffeef4fb : 0x00000000);
         button.setSelected(current);
         return button;
     }
@@ -1089,7 +1185,7 @@ public class Keyboard extends InputMethodService {
                 Collections.emptyList();
         int predictionPosition=predicts ? userDictionary.predictionPosition(word,choices) : -1;
         if (choices.size()>3 || expanded) {
-            addChip(actions,expanded ? "⌃" : "⌄",0xffd9e2ed,20,dp(36),this::toggleCandidates)
+            addChip(actions,expanded ? "⌃" : "⌄",0x00000000,theme.ink,20,dp(36),this::toggleCandidates)
                     .setContentDescription(expanded ? "候補一覧を閉じる" : "すべての候補を表示");
         }
         if (first>0) chip("‹ 前",false,() -> turnPage(page-1));
@@ -1098,7 +1194,7 @@ public class Keyboard extends InputMethodService {
             TextView item=candidate(choices.get(i),i==selected,false);
             item.setOnClickListener(v -> choose(index));
             attachHold(item,learnedForChoice(index));
-            strip.addView(item,-2,dp(34));
+            addStripCandidate(item);
             if (i==selected && i>first) scroll.post(() -> {
                 if (item.getParent()==strip && (item.getLeft()<scroll.getScrollX() ||
                         item.getRight()>scroll.getScrollX()+scroll.getWidth()))
@@ -1138,9 +1234,9 @@ public class Keyboard extends InputMethodService {
         LinearLayout footer=new LinearLayout(this);
         footer.setGravity(Gravity.CENTER);
         panel.addView(footer,-1,dp(38));
-        if (first>0) addChip(footer,"‹ 前",0xffeef4fb,14,-2,() -> turnPage(page-1));
-        addChip(footer,"キーボードに戻る",0xffeef4fb,14,-2,this::toggleCandidates);
-        if (end<choices.size()) addChip(footer,"続き ›",0xffeef4fb,14,-2,() -> turnPage(page+1));
+        if (first>0) addChip(footer,"‹ 前",theme.chip,theme.ink,14,-2,() -> turnPage(page-1));
+        addChip(footer,"キーボードに戻る",theme.chip,theme.ink,14,-2,this::toggleCandidates);
+        if (end<choices.size()) addChip(footer,"続き ›",theme.chip,theme.ink,14,-2,() -> turnPage(page+1));
     }
 
     private void addPrediction(Learning.Word prediction, boolean registered) {
@@ -1151,7 +1247,7 @@ public class Keyboard extends InputMethodService {
         TextView completion=candidate(label,false,false);
         completion.setOnClickListener(v -> acceptPrediction(prediction,picked));
         attachHold(completion,privateField ? null : learning.learnedWord(prediction.text,prediction));
-        strip.addView(completion,-2,dp(34));
+        addStripCandidate(completion);
     }
 
     private boolean qwertyEnabled() {
@@ -1182,6 +1278,7 @@ public class Keyboard extends InputMethodService {
             }
             @Override public void onEraseEnd(boolean commit) { endErase(commit); }
         });
+        qwertyBoard.setTheme(theme);
         qwertyBoard.setVisibility(View.GONE);
         int height=grid.getLayoutParams()!=null ? grid.getLayoutParams().height : dp(240);
         board.addView(qwertyBoard,board.indexOfChild(grid)+1,new LinearLayout.LayoutParams(-1,height));
@@ -1276,7 +1373,8 @@ public class Keyboard extends InputMethodService {
                 int pos=i;
                 boolean atCaret=i==engine.cursor;
                 TextView item=addChip(strip,i==engine.reading.length()?"末":engine.reading.substring(i,i+1),
-                        atCaret ? BLUE : 0xffeef4fb,17,-2,() -> placeReadingCaret(pos));
+                        atCaret ? theme.accent : theme.chip,
+                        atCaret ? theme.accentText : theme.ink,17,-2,() -> placeReadingCaret(pos));
                 if (atCaret) scroll.post(() -> {
                     if (item.getParent()==strip && item.getRight()>scroll.getWidth())
                         scroll.scrollTo(item.getRight()-scroll.getWidth(),0);
@@ -1405,7 +1503,7 @@ public class Keyboard extends InputMethodService {
                 text.append(clauseTexts.get(i));
             }
             SpannableString highlighted=new SpannableString(text);
-            highlighted.setSpan(new BackgroundColorSpan(0xffd3e8ff),start,
+            highlighted.setSpan(new BackgroundColorSpan(theme.clauseHighlight),start,
                     start+clauseTexts.get(clauseIndex).length(),Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             ic().setComposingText(highlighted,1);
         } else if (editing) {

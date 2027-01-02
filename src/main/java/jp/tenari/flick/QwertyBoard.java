@@ -25,14 +25,10 @@ final class QwertyBoard extends ViewGroup {
         void onEraseEnd(boolean commit);
     }
 
-    private static final int INK = 0xff152a40;
-    private static final int BLUE = 0xff145997;
-    private static final int FUNCTION = 0xffc2d2e4;
-    private static final int PRESSED = 0xff90bde6;
-
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final float dp;
     private final Listener listener;
+    private KeyboardTheme theme;
     private final List<TextView> views = new ArrayList<>(34);
     private final List<RectF> rects = new ArrayList<>(34);
     private List<QwertyLayout.Key> keys = Collections.emptyList();
@@ -46,7 +42,17 @@ final class QwertyBoard extends ViewGroup {
     QwertyBoard(Context context, Listener listener) {
         super(context);
         this.listener = listener;
+        this.theme = KeyboardTheme.of(context);
         this.dp = getResources().getDisplayMetrics().density;
+    }
+
+    void setTheme(KeyboardTheme theme) {
+        this.theme = theme;
+        for (int i = 0; i < keys.size() && i < views.size(); i++) {
+            QwertyLayout.Key key = keys.get(i);
+            views.get(i).setTextColor(key.kind == QwertyLayout.Kind.ENTER ? theme.accentText : theme.ink);
+        }
+        invalidate();
     }
 
     void render(List<QwertyLayout.Key> nextKeys, int activeShift) {
@@ -70,7 +76,7 @@ final class QwertyBoard extends ViewGroup {
                 view.setVisibility(View.VISIBLE);
                 view.setText(key.label);
                 view.setContentDescription(key.description);
-                view.setTextColor(key.kind == QwertyLayout.Kind.ENTER ? -1 : INK);
+                view.setTextColor(key.kind == QwertyLayout.Kind.ENTER ? theme.accentText : theme.ink);
                 view.setTag(key);
             } else {
                 view.setVisibility(View.GONE);
@@ -102,7 +108,7 @@ final class QwertyBoard extends ViewGroup {
         TextView view = new TextView(getContext());
         view.setGravity(Gravity.CENTER);
         view.setSingleLine();
-        view.setTextColor(INK);
+        view.setTextColor(theme.ink);
         view.setBackground(null);
         view.setSoundEffectsEnabled(false);
         view.setAutoSizeTextTypeUniformWithConfiguration(10, 18, 1, TypedValue.COMPLEX_UNIT_SP);
@@ -213,11 +219,10 @@ final class QwertyBoard extends ViewGroup {
         invalidate();
     }
 
-    private int fillColor(QwertyLayout.Key key, boolean pressed) {
-        if (key.kind == QwertyLayout.Kind.ENTER) return pressed ? PRESSED : BLUE;
-        if (pressed || (key.kind == QwertyLayout.Kind.SHIFT && activeShift != 0)) return PRESSED;
-        if (key.kind == QwertyLayout.Kind.TEXT || key.kind == QwertyLayout.Kind.SPACE) return -1;
-        return FUNCTION;
+    private static int keyKind(QwertyLayout.Key key) {
+        if (key.kind == QwertyLayout.Kind.ENTER) return KeyboardTheme.KEY_COMMIT;
+        if (key.kind == QwertyLayout.Kind.TEXT || key.kind == QwertyLayout.Kind.SPACE) return KeyboardTheme.KEY_CHAR;
+        return KeyboardTheme.KEY_FUNC;
     }
 
     private void drawErase(Canvas c) {
@@ -229,20 +234,20 @@ final class QwertyBoard extends ViewGroup {
         float half = 24 * dp;
         float knob = Math.max(half, Math.min(right - half, center + eraseX - eraseStart));
         paint.setStyle(Paint.Style.FILL);
-        paint.setColor(FUNCTION);
+        paint.setColor(theme.eraseTrack);
         c.drawRoundRect(0, top, right, bottom, 8 * dp, 8 * dp, paint);
-        paint.setColor(PRESSED);
+        paint.setColor(theme.eraseChosen);
         c.drawRoundRect(knob, top, right, bottom, 8 * dp, 8 * dp, paint);
-        paint.setColor(0xff6b7f94);
+        paint.setColor(theme.eraseTick);
         float step = Engine.eraseStep(eraseStart / dp) * dp;
         int index = 0;
         for (float tick = center - Engine.ERASE_SLACK * dp; tick > 4 * dp; tick -= step) {
             float length = (index++ % 5 == 4 ? 8 : 4) * dp;
             c.drawRect(tick - .75f * dp, middle - length, tick + .75f * dp, middle + length, paint);
         }
-        paint.setColor(BLUE);
+        paint.setColor(theme.accent);
         c.drawRoundRect(knob - half, top, knob + half, bottom, 8 * dp, 8 * dp, paint);
-        paint.setColor(-1);
+        paint.setColor(theme.accentText);
         paint.setTextSize(18 * dp);
         paint.setTextAlign(Paint.Align.CENTER);
         c.drawText("⌫", knob, middle - (paint.ascent() + paint.descent()) / 2f, paint);
@@ -254,17 +259,14 @@ final class QwertyBoard extends ViewGroup {
             QwertyLayout.Key key = keys.get(i);
             TextView child = views.get(i);
             RectF rect = rects.get(i);
-            int color = fillColor(key, child.isPressed());
+            boolean active = child.isPressed() || (key.kind == QwertyLayout.Kind.SHIFT && activeShift != 0);
             paint.setStyle(Paint.Style.FILL);
-            paint.setColor(color);
-            if (pictureOpacity > 0 && !child.isPressed() && color != BLUE && color != PRESSED) {
-                paint.setAlpha(pictureOpacity * 255 / 100);
-            }
+            paint.setColor(theme.keyFill(keyKind(key), active, false, pictureOpacity));
             c.drawRoundRect(rect, radius, radius, paint);
             drawChild(c, child, getDrawingTime());
             paint.setStyle(Paint.Style.STROKE);
             paint.setStrokeWidth((pictureOpacity > 0 ? 1 : 1.5f) * dp);
-            paint.setColor(pictureOpacity > 0 ? 0x6697a7b8 : 0xffd9e2ed);
+            paint.setColor(pictureOpacity > 0 ? theme.keyBorderOnPicture : theme.keyBorder);
             c.drawRoundRect(rect, radius, radius, paint);
         }
         if (eraseKey != null) drawErase(c);

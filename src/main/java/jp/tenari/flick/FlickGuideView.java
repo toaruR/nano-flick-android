@@ -10,21 +10,12 @@ import android.view.View;
 
 /** キー押下時に四方スワイプ時の文字を十字ポップアップ描画するオーバーレイ。配色の考え方は iOS 版の FlickGuideView.swift と同じ。 */
 final class FlickGuideView extends View {
-    private static final int KEY = 0xffffffff;
-    private static final int FUNCTION_KEY = 0xffc2d2e4;
-    private static final int ACCENT = 0xff145997;
-    private static final int TEXT = 0xff152a40;
-    /** 選択中でないタイルで、キーの白に重ねる機能キーの色の割合。白い地が浮くのを和らげる。 */
+    /** 選択中でないタイルで、キーの地色に重ねる色の割合。白や黒の地が浮くのを和らげる。 */
     private static final float NEUTRAL_BLEND = 0.45f;
     private static final float ACCENT_BLEND = 0.32f;
     private static final int TILE_ALPHA = 0xf2;
     /** 背景画像があるときの、選択中のタイルの不透明度。ほかのタイルは周りのキーと同じ濃さにする。 */
     private static final int SELECTED_ALPHA_ON_PICTURE = 0xd9;
-    private static final int BORDER = 0xffb6c5d6;
-    /** Board が背景画像の上でキーに引く枠と同じ色。 */
-    private static final int BORDER_ON_PICTURE = 0x6697a7b8;
-    private static final int BORDER_SELECTED = 0x8c145997;
-    private static final int SHADOW = 0x1f000000;
     private static final float RADIUS_DP = 8f;
 
     private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -34,6 +25,7 @@ final class FlickGuideView extends View {
     private final Path holes = new Path();
     private final View covered;
     private final float dp;
+    private KeyboardTheme theme;
 
     private String[] labels;
     private FlickGuide.Layout layout;
@@ -45,6 +37,7 @@ final class FlickGuideView extends View {
     FlickGuideView(Context context, View covered) {
         super(context);
         this.covered = covered;
+        this.theme = KeyboardTheme.of(context);
         dp = getResources().getDisplayMetrics().density;
         setClickable(false);
         setFocusable(false);
@@ -52,7 +45,13 @@ final class FlickGuideView extends View {
         fillPaint.setStyle(Paint.Style.FILL);
         strokePaint.setStyle(Paint.Style.STROKE);
         textPaint.setTextAlign(Paint.Align.CENTER);
-        textPaint.setColor(TEXT);
+        textPaint.setColor(theme.ink);
+    }
+
+    void setTheme(KeyboardTheme theme) {
+        this.theme = theme;
+        textPaint.setColor(theme.ink);
+        invalidate();
     }
 
     /** 既定の View は AT_MOST で上限いっぱいの高さを取り、入力ビューを画面全体に広げてしまう。盤面の高さが決まるまでは 0 とする。 */
@@ -145,7 +144,7 @@ final class FlickGuideView extends View {
 
         // 影。写真の上のキーには影がないので、ガイドにも付けない
         if (!onPicture) {
-            fillPaint.setColor(SHADOW);
+            fillPaint.setColor(theme.guideShadow);
             rect.offset(0, 1.5f * dp);
             canvas.drawRoundRect(rect, radius, radius, fillPaint);
             rect.offset(0, -1.5f * dp);
@@ -153,23 +152,25 @@ final class FlickGuideView extends View {
 
         // 背景
         if (selected) {
-            fillPaint.setColor(blend(KEY, ACCENT, ACCENT_BLEND));
+            int base = onPicture ? theme.pictureCharRgb : theme.guideKeyBase;
+            fillPaint.setColor(KeyboardTheme.blend(base, theme.guideAccent, ACCENT_BLEND));
             fillPaint.setAlpha(onPicture ? SELECTED_ALPHA_ON_PICTURE : TILE_ALPHA);
         } else if (onPicture) {
-            fillPaint.setColor(KEY);
-            fillPaint.setAlpha(pictureOpacity * 255 / 100);
+            fillPaint.setColor(theme.pictureCharRgb);
+            fillPaint.setAlpha(KeyboardTheme.clampOpacity(pictureOpacity) * 255 / 100);
         } else {
-            fillPaint.setColor(blend(KEY, FUNCTION_KEY, NEUTRAL_BLEND));
+            fillPaint.setColor(KeyboardTheme.blend(theme.guideKeyBase, theme.guideNeutralTarget, NEUTRAL_BLEND));
             fillPaint.setAlpha(TILE_ALPHA);
         }
         canvas.drawRoundRect(rect, radius, radius, fillPaint);
 
         // 枠線
         strokePaint.setStrokeWidth((selected ? 1.25f : onPicture ? 1f : 0.75f) * dp);
-        strokePaint.setColor(selected ? BORDER_SELECTED : onPicture ? BORDER_ON_PICTURE : BORDER);
+        strokePaint.setColor(selected ? theme.guideBorderSelected : onPicture ? theme.guideBorderOnPicture : theme.guideBorder);
         canvas.drawRoundRect(rect, radius, radius, strokePaint);
 
         // 文字
+        textPaint.setColor(theme.ink);
         String text = tile.label;
         float baseSize = text.length() <= 1
                 ? (selected ? 23f : 19f) * dp
@@ -183,15 +184,5 @@ final class FlickGuideView extends View {
         }
         float baseline = rect.centerY() - (textPaint.ascent() + textPaint.descent()) * 0.5f;
         canvas.drawText(text, rect.centerX(), baseline, textPaint);
-    }
-
-    /** base に color を amount の割合で重ねた不透明色。 */
-    private static int blend(int base, int color, float amount) {
-        int result = 0xff;
-        for (int shift = 16; shift >= 0; shift -= 8) {
-            int from = base >> shift & 0xff, to = color >> shift & 0xff;
-            result = result << 8 | Math.round(from + (to - from) * amount);
-        }
-        return result;
     }
 }

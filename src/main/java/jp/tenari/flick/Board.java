@@ -24,8 +24,9 @@ final class Board extends ViewGroup {
     private final float[] beforeCorner=new float[4],afterCorner=new float[4];
     private final Region[] hits=new Region[21];
     private final KeyBoundary.Outline[] touchOutlines=new KeyBoundary.Outline[21];
-    private final int[] colors=new int[21];
+    private final int[] keyKinds=new int[21];
     private final int[] keyIds=new int[21];
+    private KeyboardTheme theme;
     boolean shaping,individual;
     int heightPercent=100;
     int pictureOpacity;
@@ -176,21 +177,21 @@ final class Board extends ViewGroup {
         float center=(eraseKey.getLeft()+right)/2,middle=(top+bottom)/2,half=24*dp;
         float knob=Math.max(half,Math.min(right-half,center+eraseX-eraseStart));
         paint.setStyle(Paint.Style.FILL);
-        paint.setColor(0xffc2d2e4);
+        paint.setColor(theme.eraseTrack);
         c.drawRoundRect(0,top,right,bottom,8*dp,8*dp,paint);
-        paint.setColor(0xff90bde6);
+        paint.setColor(theme.eraseChosen);
         c.drawRoundRect(knob,top,right,bottom,8*dp,8*dp,paint);
         // つまみが目盛りに届くと 1 文字増える
-        paint.setColor(0xff6b7f94);
+        paint.setColor(theme.eraseTick);
         float step=Engine.eraseStep(eraseStart/dp)*dp;
         int index=0;
         for (float tick=center-Engine.ERASE_SLACK*dp;tick>4*dp;tick-=step) {
             float length=(index++%5==4 ? 8 : 4)*dp;
             c.drawRect(tick-.75f*dp,middle-length,tick+.75f*dp,middle+length,paint);
         }
-        paint.setColor(0xff145997);
+        paint.setColor(theme.accent);
         c.drawRoundRect(knob-half,top,knob+half,bottom,8*dp,8*dp,paint);
-        paint.setColor(-1);
+        paint.setColor(theme.accentText);
         paint.setTextSize(18*dp);
         paint.setTextAlign(Paint.Align.CENTER);
         c.drawText("⌫",knob,middle-(paint.ascent()+paint.descent())/2,paint);
@@ -199,8 +200,14 @@ final class Board extends ViewGroup {
     Board(Context context) {
         super(context);
         this.prefs=context.getSharedPreferences("settings",0);
+        this.theme=KeyboardTheme.of(context);
         dp=getResources().getDisplayMetrics().density;
         reload();
+    }
+
+    void setTheme(KeyboardTheme theme) {
+        this.theme=theme;
+        invalidate();
     }
 
     void reload() {
@@ -251,11 +258,11 @@ final class Board extends ViewGroup {
         reload();
     }
 
-    void add(TextView key,int color,int id) {
+    void add(TextView key,int kind,int id) {
         int i=getChildCount();
         paths[i]=new Path();
         hits[i]=new Region();
-        colors[i]=color;
+        keyKinds[i]=kind;
         keyIds[i]=id;
         key.setBackground(null);
         key.setAutoSizeTextTypeUniformWithConfiguration(9,16,1,android.util.TypedValue.COMPLEX_UNIT_SP);
@@ -389,9 +396,7 @@ final class Board extends ViewGroup {
         for (int i=0;i<getChildCount();i++) {
             View key=getChildAt(i);
             paint.setStyle(Paint.Style.FILL);
-            paint.setColor(i==selected ? 0xff68c4ea : key.isPressed()?0xff90bde6:colors[i]);
-            if (pictureOpacity>0 && !key.isPressed() && i!=selected && colors[i]!=0xff145997)
-                paint.setAlpha(pictureOpacity*255/100);
+            paint.setColor(theme.keyFill(keyKinds[i],key.isPressed(),i==selected,pictureOpacity));
             c.drawPath(paths[i],paint);
             c.save();
             c.clipPath(paths[i]);
@@ -399,13 +404,13 @@ final class Board extends ViewGroup {
             c.restore();
             paint.setStyle(Paint.Style.STROKE);
             paint.setStrokeWidth((pictureOpacity>0 ? 1 : 3)*dp);
-            paint.setColor(pictureOpacity>0 ? 0x6697a7b8 : 0xffd9e2ed);
+            paint.setColor(pictureOpacity>0 ? theme.keyBorderOnPicture : theme.keyBorder);
             c.drawPath(paths[i],paint);
         }
         if (eraseKey!=null) drawErase(c);
         if (shaping && !individual) {
             paint.setStyle(Paint.Style.FILL);
-            paint.setColor(0xdd006abe);
+            paint.setColor(theme.handleFill);
             for (int i=0;i<18;i+=2)
                 c.drawCircle(mesh.p[i]*getWidth(),mesh.p[i+1]*getHeight(),HANDLE_RADIUS_DP*dp,paint);
         }

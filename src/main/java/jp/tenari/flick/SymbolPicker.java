@@ -15,7 +15,6 @@ import java.util.function.Consumer;
 
 /** 盤面の場所に出す、最近使った項目と種類別の一覧。 */
 final class SymbolPicker extends LinearLayout {
-    private static final int INK=0xff152a40, SELECTED=0xff145997, TILE=0xffeaf1f9;
     private static final int RECENT_LIMIT=32;
     private static final String[] EMOJI_KEYS={"0","1","3","4","5","6","7","8","9"};
     private static final String[] EMOJI_ICONS={"😀","👋","🐻","🍔","🚗","⚽️","💡","❤️","🏁"};
@@ -55,17 +54,21 @@ final class SymbolPicker extends LinearLayout {
     private final ListView list;
     private final HorizontalScrollView tabScroll;
     private final LinearLayout tabs;
+    private final TextView back;
     private final SharedPreferences recentStore;
     private final List<Group> groups=new ArrayList<>();
     private final List<Row> rows=new ArrayList<>();
     private final List<Integer> starts=new ArrayList<>();
     private final List<String> recent=new ArrayList<>();
     private final Consumer<String> choose;
+    private KeyboardTheme theme;
+    private RowsAdapter adapter;
     private boolean emoji, recordRecent, userScrolling;
     private int columns, current=-1;
     SymbolPicker(Context context,Consumer<String> choose,Runnable close) {
         super(context);
         this.choose=choose;
+        this.theme=KeyboardTheme.of(context);
         recentStore=context.getSharedPreferences("recent_symbols",Context.MODE_PRIVATE);
         setOrientation(VERTICAL);
         list=new ListView(context);
@@ -82,7 +85,7 @@ final class SymbolPicker extends LinearLayout {
         tabs=new LinearLayout(context);
         tabScroll.addView(tabs);
         bottom.addView(tabScroll,new LayoutParams(0,dp(36),1));
-        TextView back=button("あいう",14);
+        back=button("あいう",14);
         back.setContentDescription("かなに戻る");
         back.setOnClickListener(v -> close.run());
         bottom.addView(back,dp(56),dp(36));
@@ -96,6 +99,13 @@ final class SymbolPicker extends LinearLayout {
             }
         });
         setVisibility(GONE);
+    }
+
+    void setTheme(KeyboardTheme theme) {
+        this.theme=theme;
+        color(back,false);
+        for (int i=0;i<tabs.getChildCount();i++) color((TextView)tabs.getChildAt(i),i==current);
+        if (adapter!=null) adapter.notifyDataSetChanged();
     }
 
     void open(Engine engine,boolean emojis,boolean history,int width) {
@@ -150,7 +160,8 @@ final class SymbolPicker extends LinearLayout {
             layout.setMargins(dp(3),0,0,0);
             tabs.addView(tab,layout);
         }
-        list.setAdapter(new RowsAdapter());
+        adapter=new RowsAdapter();
+        list.setAdapter(adapter);
         list.setSelection(0);
         select(0);
         setVisibility(VISIBLE);
@@ -158,6 +169,7 @@ final class SymbolPicker extends LinearLayout {
 
     void close() {
         if (getVisibility()==GONE) return;
+        adapter=null;
         list.setAdapter(null);
         rows.clear();
         groups.clear();
@@ -214,8 +226,8 @@ final class SymbolPicker extends LinearLayout {
     }
 
     private void color(TextView view,boolean selected) {
-        ((GradientDrawable)view.getBackground()).setColor(selected ? SELECTED : TILE);
-        view.setTextColor(selected ? 0xffffffff : INK);
+        ((GradientDrawable)view.getBackground()).setColor(selected ? theme.accent : theme.symbolTile);
+        view.setTextColor(selected ? theme.accentText : theme.ink);
         view.setSelected(selected);
     }
 
@@ -243,6 +255,7 @@ final class SymbolPicker extends LinearLayout {
             List<String> items=groups.get(entry.group).items;
             for (int i=0;i<columns;i++) {
                 TextView cell=(TextView)row.getChildAt(i);
+                color(cell,false);
                 int index=entry.first+i;
                 cell.setVisibility(index<items.size() ? VISIBLE : INVISIBLE);
                 if (index<items.size()) {
