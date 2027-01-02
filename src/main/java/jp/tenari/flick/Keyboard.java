@@ -27,6 +27,8 @@ public class Keyboard extends InputMethodService {
     private final android.graphics.RectF guideKeyBounds = new android.graphics.RectF();
     private Nano nano;
     private String context="";
+    private String surroundingBefore="";
+    private String surroundingAfter="";
     private SharedPreferences prefs;
     private Learning learning;
     private UserDictionary userDictionary;
@@ -129,6 +131,8 @@ public class Keyboard extends InputMethodService {
         forgetting=null;
         leaveClauses();
         context="";
+        surroundingBefore="";
+        surroundingAfter="";
         engine.clear();
         editing = false;
         composingStart=-1;
@@ -830,8 +834,7 @@ public class Keyboard extends InputMethodService {
         LinkedHashSet<String> available=new LinkedHashSet<>();
         available.add(clauseTexts.get(clauseIndex));
         available.addAll(fallback);
-        choices=new ArrayList<>(available);
-        if (!privateField) choices=userDictionary.ranked(word,choices);
+        choices=boostSurrounding(word,new ArrayList<>(available));
         addClauseCorrections();
         selected=Math.max(0,choices.indexOf(clauseTexts.get(clauseIndex)));
         page=selected/PAGE_SIZE;
@@ -1562,6 +1565,36 @@ public class Keyboard extends InputMethodService {
         return before==null ? "" : before.toString();
     }
 
+    private void captureContext() {
+        surroundingBefore="";
+        surroundingAfter="";
+        context="";
+        if (privateField || readingField) return;
+        InputConnection connection=ic();
+        if (connection==null) return;
+        if (Build.VERSION.SDK_INT >= 31) {
+            SurroundingText surrounding=connection.getSurroundingText(
+                    SurroundingBoost.MAX_WINDOW,SurroundingBoost.MAX_WINDOW,0);
+            if (surrounding!=null) {
+                CharSequence text=surrounding.getText();
+                int a=surrounding.getSelectionStart(), b=surrounding.getSelectionEnd();
+                if (a>=0 && b>=0) {
+                    int selStart=Math.max(0,Math.min(Math.min(a,b),text.length()));
+                    int selEnd=Math.max(selStart,Math.min(Math.max(a,b),text.length()));
+                    surroundingBefore=SurroundingBoost.clipBefore(text.subSequence(0,selStart));
+                    surroundingAfter=SurroundingBoost.clipAfter(text.subSequence(selEnd,text.length()));
+                    context=surroundingBefore.length()<=96 ? surroundingBefore
+                            : surroundingBefore.substring(surroundingBefore.length()-96);
+                    return;
+                }
+            }
+        }
+        surroundingBefore=SurroundingBoost.clipBefore(connection.getTextBeforeCursor(SurroundingBoost.MAX_WINDOW,0));
+        surroundingAfter=SurroundingBoost.clipAfter(connection.getTextAfterCursor(SurroundingBoost.MAX_WINDOW,0));
+        context=surroundingBefore.length()<=96 ? surroundingBefore
+                : surroundingBefore.substring(surroundingBefore.length()-96);
+    }
+
     private void undoLearning(String before,int length) {
         if (privateField || !continuationEnabled()) return;
         String trimmed=Learning.withoutMarks(before);
@@ -1651,6 +1684,8 @@ public class Keyboard extends InputMethodService {
         }
         String rest=engine.reading.substring(end);
         String preceding=context+head;
+        String nextBefore=privateField || readingField ? "" : SurroundingBoost.clipBefore(surroundingBefore+head);
+        String nextAfter=privateField || readingField ? "" : surroundingAfter;
         InputConnection connection=ic();
         connection.beginBatchEdit();
         try {
@@ -1658,7 +1693,11 @@ public class Keyboard extends InputMethodService {
                 record(readingForParts(parts),head.toString(),head.toString(),false,parts);
             reset();
             if (!rest.isEmpty()) {
-                if (!privateField) context=preceding.substring(Math.max(0,preceding.length()-96));
+                if (!privateField) {
+                    context=preceding.substring(Math.max(0,preceding.length()-96));
+                    surroundingBefore=nextBefore;
+                    surroundingAfter=nextAfter;
+                }
                 for (char c:rest.toCharArray()) engine.insert(c);
                 word=rest;
                 convert(tail.toString());
@@ -1815,8 +1854,15 @@ public class Keyboard extends InputMethodService {
         return privateField ? ranked : learning.apply(reading,ranked);
     }
 
+    private List<String> boostSurrounding(String reading,List<String> list) {
+        if (privateField || readingField || list.isEmpty()) return list;
+        List<String> ordered=userDictionary.ranked(reading,list);
+        int anchor=Math.max(1,userDictionary.predictionPosition(reading,ordered));
+        return SurroundingBoost.boost(ordered,anchor,surroundingBefore,surroundingAfter);
+    }
+
     private List<String> ranked(String reading,List<String> candidates) {
-        return privateField ? candidates : userDictionary.ranked(reading,learning.apply(reading,candidates));
+        return privateField || readingField ? candidates : boostSurrounding(reading,learning.apply(reading,candidates));
     }
 
     private void showClauses(int index,List<Integer> lengths,List<String> texts,List<String> options) {
@@ -1833,8 +1879,7 @@ public class Keyboard extends InputMethodService {
         available.add(texts.get(index));
         available.addAll(options);
         available.addAll(dictionary(word));
-        choices=new ArrayList<>(available);
-        if (!privateField) choices=userDictionary.ranked(word,choices);
+        choices=boostSurrounding(word,new ArrayList<>(available));
         addClauseCorrections();
         page=selected=0;
         display();
@@ -1891,7 +1936,7 @@ public class Keyboard extends InputMethodService {
         if (kana || alphanumeric || active() || startsDomain(c)) {
             if (shift==1) shift=0;
             if (!active() && !privateField) {
-                context=beforeCursor();
+                captureContext();
                 learning.checkCursor(context);
             }
             char alternative='\0';
